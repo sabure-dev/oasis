@@ -750,12 +750,12 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                         child: IgnorePointer(
                           child: AnimatedOpacity(
                             duration: fadeDuration,
-                            opacity: _isScrubbing ? 0.12 : 0.42,
+                            opacity: _isScrubbing ? 0.28 : 0.78,
                             child: resolvedCover.isNotEmpty
                                 ? ImageFiltered(
                                     imageFilter: ImageFilter.blur(
-                                      sigmaX: 28,
-                                      sigmaY: 28,
+                                      sigmaX: 65,
+                                      sigmaY: 65,
                                     ),
                                     child: Image.network(
                                       resolvedCover,
@@ -768,7 +768,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                           ),
                         ),
                       ),
-                      // Soft vertical fade for crisp readability
+                      // Luminous ambient scrim so album art colors shine through (Apple Music style)
                       const Positioned.fill(
                         child: IgnorePointer(
                           child: DecoratedBox(
@@ -777,12 +777,12 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: [
-                                  Color(0x55050507),
-                                  Color(0x38050507),
-                                  Color(0xCC050507),
-                                  Color(0xF5050507),
+                                  Color(0x2808080C),
+                                  Color(0x1C08080C),
+                                  Color(0x5208080C),
+                                  Color(0x7808080C),
                                 ],
-                                stops: [0.0, 0.34, 0.68, 1.0],
+                                stops: [0.0, 0.36, 0.72, 1.0],
                               ),
                             ),
                           ),
@@ -2107,14 +2107,10 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                         ),
                       ),
                     ),
-                    // RIGHT COLUMN: Live Full-Height Lyrics / Up Next Queue
+                    // RIGHT COLUMN: Borderless Apple Music-style Lyrics / Up Next Queue
                     Expanded(
                       flex: 6,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.22),
-                          borderRadius: BorderRadius.circular(28),
-                        ),
+                      child: Padding(
                         padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
                         child: Column(
                           children: [
@@ -2667,12 +2663,7 @@ class _ScrubFocusTimelineState extends State<ScrubFocusTimeline> {
         focusNode: _focusNode,
         onFocusChange: (focused) => setState(() {
           _isFocused = focused;
-          if (!focused) {
-            _keyboardFocus = false;
-          } else if (FocusManager.instance.highlightMode ==
-              FocusHighlightMode.traditional) {
-            _keyboardFocus = true;
-          }
+          if (!focused) _keyboardFocus = false;
         }),
         onKeyEvent: (node, event) {
           if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -2765,8 +2756,12 @@ class _ScrubFocusTimelineState extends State<ScrubFocusTimeline> {
                   key: const Key('scrub_timeline_track'),
                   behavior: HitTestBehavior.opaque,
                   onTapDown: canSeek
-                      ? (d) =>
-                          _beginScrub(_fractionFromLocalDx(d.localPosition.dx, width))
+                      ? (d) {
+                          _keyboardFocus = false;
+                          _beginScrub(
+                            _fractionFromLocalDx(d.localPosition.dx, width),
+                          );
+                        }
                       : null,
                   onTapUp: canSeek ? (_) => _commitScrub() : null,
                   onTapCancel: canSeek ? _cancelScrub : null,
@@ -2795,8 +2790,8 @@ class _ScrubFocusTimelineState extends State<ScrubFocusTimeline> {
                         ? BoxDecoration(
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.55),
-                              width: 1.5,
+                              color: Colors.white.withValues(alpha: 0.24),
+                              width: 1.2,
                             ),
                           )
                         : null,

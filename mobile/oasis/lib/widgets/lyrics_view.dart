@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:oasis/models/track.dart';
 import 'package:oasis/providers/player_provider.dart';
 import 'package:oasis/services/lyrics_service.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
 
-/// Apple Music-style live synchronized lyrics panel powered by LRCLIB.
-/// Supports tap-to-seek, smooth active-line focus, manual scroll pause, and offline caching.
+/// Borderless Apple Music-style live synchronized lyrics panel powered by LRCLIB.
+/// Floats directly over the blurred album-art backdrop with soft top/bottom edge fade,
+/// tap-to-seek, long-press to copy a lyric line, and font-size toggle.
 class LyricsView extends StatefulWidget {
   final Track track;
   final PlayerProvider player;
@@ -34,6 +36,7 @@ class _LyricsViewState extends State<LyricsView> {
   String? _loadedTrackId;
   int _activeIndex = -1;
   bool _userScrolling = false;
+  double _fontScale = 1.0;
 
   @override
   void initState() {
@@ -97,18 +100,17 @@ class _LyricsViewState extends State<LyricsView> {
     if (ctx != null) {
       Scrollable.ensureVisible(
         ctx,
-        alignment: 0.22,
+        alignment: 0.24,
         duration: reducedMotion
             ? Duration.zero
-            : const Duration(milliseconds: 340),
+            : const Duration(milliseconds: 360),
         curve: Curves.easeOutCubic,
       );
       return;
     }
-    // Fallback when jumping far across unmounted lines: jump near target, then align precisely.
-    final approxExtent = widget.compact ? 54.0 : 62.0;
+    final approxExtent = widget.compact ? 58.0 : 68.0;
     final viewport = _scrollController.position.viewportDimension;
-    final target = (index * approxExtent - viewport * 0.22).clamp(
+    final target = (index * approxExtent - viewport * 0.24).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
     );
@@ -119,7 +121,7 @@ class _LyricsViewState extends State<LyricsView> {
       if (mountedCtx != null) {
         Scrollable.ensureVisible(
           mountedCtx,
-          alignment: 0.22,
+          alignment: 0.24,
           duration: reducedMotion
               ? Duration.zero
               : const Duration(milliseconds: 240),
@@ -129,151 +131,185 @@ class _LyricsViewState extends State<LyricsView> {
     });
   }
 
+  void _copyLine(String text) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        const SnackBar(content: Text('Copied lyric line')),
+      );
+  }
+
+  void _cycleFontSize() {
+    setState(() {
+      if (_fontScale < 1.1) {
+        _fontScale = 1.18;
+      } else if (_fontScale < 1.25) {
+        _fontScale = 0.88;
+      } else {
+        _fontScale = 1.0;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.24),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 10, 6),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.lyrics_rounded,
-                  color: Colors.white70,
+    // Completely transparent — floats straight over the blurred artwork backdrop.
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
+          child: Row(
+            children: [
+              const Spacer(),
+              if (_result?.hasSynced == true)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  margin: const EdgeInsets.only(right: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(OasisRadii.pill),
+                  ),
+                  child: const Text(
+                    'SYNCED',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                ),
+              IconButton(
+                tooltip: 'Text size',
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                icon: const Icon(
+                  Icons.text_fields_rounded,
+                  color: Colors.white60,
                   size: 18,
                 ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Lyrics',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15,
-                    ),
-                  ),
+                onPressed: _cycleFontSize,
+              ),
+              IconButton(
+                tooltip: 'Refresh lyrics',
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                icon: const Icon(
+                  Icons.refresh_rounded,
+                  color: Colors.white60,
+                  size: 19,
                 ),
-                if (_result?.hasSynced == true)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: widget.accentColor.withValues(alpha: 0.26),
-                      borderRadius: BorderRadius.circular(OasisRadii.pill),
-                    ),
-                    child: const Text(
-                      'SYNCED',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                  ),
+                onPressed: _loading ? null : () => _load(forceRefresh: true),
+              ),
+              if (widget.onClose != null)
                 IconButton(
-                  tooltip: 'Refresh lyrics',
+                  tooltip: 'Close lyrics',
+                  constraints: const BoxConstraints(
+                    minWidth: 34,
+                    minHeight: 34,
+                  ),
+                  padding: EdgeInsets.zero,
                   icon: const Icon(
-                    Icons.refresh_rounded,
+                    Icons.close_rounded,
                     color: Colors.white70,
-                    size: 19,
+                    size: 20,
                   ),
-                  onPressed: _loading ? null : () => _load(forceRefresh: true),
+                  onPressed: widget.onClose,
                 ),
-                if (widget.onClose != null)
-                  IconButton(
-                    tooltip: 'Close lyrics',
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      color: Colors.white70,
-                      size: 20,
-                    ),
-                    onPressed: widget.onClose,
-                  ),
-              ],
-            ),
+            ],
           ),
-          Expanded(
-            child: _loading
-                ? const Center(
-                    child: CircularProgressIndicator(color: Colors.white70),
-                  )
-                : _result == null || _result!.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(
+                  child: CircularProgressIndicator(color: Colors.white70),
+                )
+              : _result == null || _result!.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.music_note_outlined,
+                              color: Colors.white38,
+                              size: 38,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'No lyrics found for "${widget.track.title}"',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextButton.icon(
+                              onPressed: () => _load(forceRefresh: true),
+                              icon: const Icon(
+                                Icons.refresh_rounded,
+                                color: Colors.white,
+                                size: 17,
+                              ),
+                              label: const Text(
+                                'Try again',
+                                style: TextStyle(color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : _result!.instrumental
+                      ? const Center(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
-                                Icons.music_note_outlined,
-                                color: Colors.white38,
-                                size: 38,
+                              Icon(
+                                Icons.graphic_eq_rounded,
+                                color: Colors.white70,
+                                size: 40,
                               ),
-                              const SizedBox(height: 10),
+                              SizedBox(height: 10),
                               Text(
-                                'No lyrics found for "${widget.track.title}"',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              TextButton.icon(
-                                onPressed: () => _load(forceRefresh: true),
-                                icon: const Icon(
-                                  Icons.refresh_rounded,
+                                'Instrumental',
+                                style: TextStyle(
                                   color: Colors.white,
-                                  size: 17,
-                                ),
-                                label: const Text(
-                                  'Try again',
-                                  style: TextStyle(color: Colors.white),
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ],
                           ),
+                        )
+                      : ShaderMask(
+                          blendMode: BlendMode.dstIn,
+                          shaderCallback: (rect) => const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              Colors.white,
+                              Colors.white,
+                              Colors.transparent,
+                            ],
+                            stops: [0.0, 0.08, 0.84, 1.0],
+                          ).createShader(rect),
+                          child: _result!.hasSynced
+                              ? _buildSyncedList(reducedMotion)
+                              : _buildPlainText(),
                         ),
-                      )
-                    : _result!.instrumental
-                        ? const Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.graphic_eq_rounded,
-                                  color: Colors.white70,
-                                  size: 40,
-                                ),
-                                SizedBox(height: 10),
-                                Text(
-                                  'Instrumental',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )
-                        : _result!.hasSynced
-                            ? _buildSyncedList(reducedMotion)
-                            : _buildPlainText(),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -305,47 +341,59 @@ class _LyricsViewState extends State<LyricsView> {
               child: ListView.builder(
                 controller: _scrollController,
                 padding: EdgeInsets.fromLTRB(
-                  20,
-                  widget.compact ? 28 : 48,
-                  20,
-                  widget.compact ? 80 : 120,
+                  18,
+                  widget.compact ? 36 : 64,
+                  18,
+                  widget.compact ? 96 : 148,
                 ),
                 itemCount: lines.length,
                 itemBuilder: (context, idx) {
                   final line = lines[idx];
                   final isActive = idx == _activeIndex;
                   final isPast = _activeIndex >= 0 && idx < _activeIndex;
+                  final baseActive = widget.compact ? 23.0 : 28.0;
+                  final baseInactive = widget.compact ? 18.0 : 22.0;
+
                   return InkWell(
                     key: _lineKeys.putIfAbsent(idx, GlobalKey.new),
                     borderRadius: BorderRadius.circular(12),
+                    hoverColor: Colors.white.withValues(alpha: 0.06),
                     onTap: () {
                       setState(() => _userScrolling = false);
                       widget.player.seek(line.timestamp);
                     },
+                    onLongPress: () => _copyLine(line.text),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        vertical: 9,
+                        vertical: 11,
                         horizontal: 6,
                       ),
                       child: AnimatedDefaultTextStyle(
                         duration: reducedMotion
                             ? Duration.zero
-                            : const Duration(milliseconds: 220),
+                            : const Duration(milliseconds: 240),
                         curve: Curves.easeOutCubic,
                         style: TextStyle(
                           fontFamily: 'Manrope',
                           color: isActive
                               ? Colors.white
                               : (isPast
-                                  ? Colors.white.withValues(alpha: 0.42)
-                                  : Colors.white.withValues(alpha: 0.56)),
-                          fontSize: isActive
-                              ? (widget.compact ? 20 : 23)
-                              : (widget.compact ? 17 : 19),
+                                  ? Colors.white.withValues(alpha: 0.34)
+                                  : Colors.white.withValues(alpha: 0.48)),
+                          fontSize:
+                              (isActive ? baseActive : baseInactive) * _fontScale,
                           fontWeight:
-                              isActive ? FontWeight.w800 : FontWeight.w600,
-                          height: 1.32,
-                          letterSpacing: isActive ? -0.35 : -0.1,
+                              isActive ? FontWeight.w800 : FontWeight.w700,
+                          height: 1.26,
+                          letterSpacing: isActive ? -0.45 : -0.2,
+                          shadows: isActive
+                              ? [
+                                  Shadow(
+                                    color: Colors.white.withValues(alpha: 0.24),
+                                    blurRadius: 18,
+                                  ),
+                                ]
+                              : null,
                         ),
                         child: Text(line.text),
                       ),
@@ -356,7 +404,7 @@ class _LyricsViewState extends State<LyricsView> {
             ),
             if (_userScrolling)
               Positioned(
-                bottom: 14,
+                bottom: 18,
                 right: 16,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
@@ -389,14 +437,17 @@ class _LyricsViewState extends State<LyricsView> {
 
   Widget _buildPlainText() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 12, 22, 48),
-      child: Text(
-        _result!.plainLyrics,
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.88),
-          fontSize: widget.compact ? 16 : 18,
-          fontWeight: FontWeight.w600,
-          height: 1.55,
+      padding: const EdgeInsets.fromLTRB(22, 24, 22, 72),
+      child: GestureDetector(
+        onLongPress: () => _copyLine(_result!.plainLyrics),
+        child: Text(
+          _result!.plainLyrics,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.88),
+            fontSize: (widget.compact ? 17 : 20) * _fontScale,
+            fontWeight: FontWeight.w600,
+            height: 1.55,
+          ),
         ),
       ),
     );
