@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:oasis/models/gradient_theme.dart';
 import 'package:oasis/providers/theme_provider.dart';
+import 'package:oasis/theme/oasis_tokens.dart';
 import 'package:oasis/widgets/color_palette.dart';
 import 'package:oasis/widgets/color_picker_button.dart';
-import 'package:oasis/widgets/gradient_preview.dart';
+import 'package:oasis/widgets/glass_card.dart';
 import 'package:provider/provider.dart';
 
 class ThemeCustomizerScreen extends StatefulWidget {
@@ -16,19 +17,18 @@ class ThemeCustomizerScreen extends StatefulWidget {
 }
 
 class _ThemeCustomizerScreenState extends State<ThemeCustomizerScreen> {
-  late Color startColor;
-  late Color endColor;
+  late Color accentColor;
+  late Color bgColor;
   late TextEditingController nameController;
-  int _selectedColorPicker = 0;
 
   @override
   void initState() {
     super.initState();
-    final theme = widget.initialTheme ??
-        Provider.of<ThemeProvider>(context, listen: false).currentTheme;
-    startColor = theme.startColor;
-    endColor = theme.endColor;
-    nameController = TextEditingController(text: theme.name);
+    final theme =
+        widget.initialTheme ?? context.read<ThemeProvider>().currentTheme;
+    accentColor = theme.startColor;
+    bgColor = theme.endColor;
+    nameController = TextEditingController();
   }
 
   @override
@@ -37,20 +37,17 @@ class _ThemeCustomizerScreenState extends State<ThemeCustomizerScreen> {
     super.dispose();
   }
 
-  void _showColorPicker(int colorPicker) {
-    setState(() {
-      _selectedColorPicker = colorPicker;
-    });
+  void _showColorPicker(bool isAccent) {
     showDialog(
       context: context,
-      builder: (context) => ColorPickerDialog(
-        initialColor: colorPicker == 0 ? startColor : endColor,
+      builder: (_) => ColorPickerDialog(
+        initialColor: isAccent ? accentColor : bgColor,
         onColorSelected: (color) {
           setState(() {
-            if (colorPicker == 0) {
-              startColor = color;
+            if (isAccent) {
+              accentColor = color;
             } else {
-              endColor = color;
+              bgColor = color;
             }
           });
         },
@@ -58,108 +55,163 @@ class _ThemeCustomizerScreenState extends State<ThemeCustomizerScreen> {
     );
   }
 
-  void _saveTheme() {
-    if (nameController.text.isEmpty) {
+  Future<void> _saveTheme() async {
+    final trimmed = nameController.text.trim();
+    if (trimmed.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a theme name')),
+        const SnackBar(content: Text('Enter a theme name')),
       );
       return;
     }
 
+    final themeProvider = context.read<ThemeProvider>();
     final newTheme = GradientTheme(
-      startColor: startColor,
-      endColor: endColor,
-      name: nameController.text,
+      startColor: accentColor,
+      endColor: bgColor,
+      name: trimmed,
     );
 
-    Provider.of<ThemeProvider>(context, listen: false).addCustomTheme(newTheme);
-    Provider.of<ThemeProvider>(context, listen: false).setTheme(newTheme);
-    Navigator.pop(context);
+    final saved = await themeProvider.addCustomTheme(newTheme);
+    await themeProvider.setTheme(saved);
+    if (mounted) Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<ThemeProvider>(
-      builder: (context, themeProvider, _) {
-        final gradient = LinearGradient(
-          colors: [
-            themeProvider.currentTheme.startColor,
-            themeProvider.currentTheme.endColor,
-          ],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        );
+    final p = context.oasis;
+    final preview = OasisPalette.fromTheme(
+      GradientTheme(startColor: accentColor, endColor: bgColor, name: 'Preview'),
+    );
 
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Customize Theme', style: TextStyle(color: Colors.white)),
-            elevation: 0,
-            backgroundColor: Colors.transparent,
-            iconTheme: const IconThemeData(color: Colors.white),
-          ),
-          extendBodyBehindAppBar: true,
-          body: Container(
-            decoration: BoxDecoration(gradient: gradient),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(
-                  left: 16, right: 16, top: 100, bottom: 200),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  GradientPreview(
-                    startColor: startColor,
-                    endColor: endColor,
-                  ),
-                  const SizedBox(height: 32),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+    return Scaffold(
+      backgroundColor: p.background,
+      appBar: AppBar(title: const Text('Custom Theme')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
+        children: [
+          Container(
+            height: 160,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(OasisRadii.xl),
+              color: preview.background,
+              border: Border.all(color: preview.border),
+              boxShadow: [
+                BoxShadow(
+                  color: preview.shadow,
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              children: [
+                OasisLogoMark(size: 46, accent: preview.accent),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Column(
-                        children: [
-                          const Text('Start Color', style: TextStyle(color: Colors.white)),
-                          const SizedBox(height: 12),
-                          ColorPickerButton(
-                            color: startColor,
-                            onTap: () => _showColorPicker(0),
-                          ),
-                        ],
+                      Text(
+                        nameController.text.trim().isEmpty
+                            ? 'Preview'
+                            : nameController.text.trim(),
+                        style: OasisText.sectionTitle
+                            .copyWith(color: preview.textPrimary),
                       ),
-                      Column(
-                        children: [
-                          const Text('End Color', style: TextStyle(color: Colors.white)),
-                          const SizedBox(height: 12),
-                          ColorPickerButton(
-                            color: endColor,
-                            onTap: () => _showColorPicker(1),
-                          ),
-                        ],
+                      const SizedBox(height: 4),
+                      Text(
+                        preview.isDark ? 'Dark palette' : 'Light palette',
+                        style: OasisText.subtitle
+                            .copyWith(color: preview.textSecondary),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 32),
-                  TextField(
-                    controller: nameController,
-                    decoration: InputDecoration(
-                      labelText: 'Theme Name',
-                      labelStyle: const TextStyle(color: Colors.white),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      prefixIcon: const Icon(Icons.label),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          GlassCard(
+            borderRadius: OasisRadii.xl,
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                Column(
+                  children: [
+                    Text(
+                      'Accent',
+                      style: OasisText.subtitle.copyWith(color: p.textSecondary),
                     ),
-                  ),
-                  const SizedBox(height: 32),
-                  ElevatedButton.icon(
-                    onPressed: _saveTheme,
-                    icon: const Icon(Icons.save),
-                    label: const Text('Save & Apply'),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    ColorPickerButton(
+                      color: accentColor,
+                      onTap: () => _showColorPicker(true),
+                    ),
+                  ],
+                ),
+                Column(
+                  children: [
+                    Text(
+                      'Background',
+                      style: OasisText.subtitle.copyWith(color: p.textSecondary),
+                    ),
+                    const SizedBox(height: 10),
+                    ColorPickerButton(
+                      color: bgColor,
+                      onTap: () => _showColorPicker(false),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            controller: nameController,
+            onChanged: (_) => setState(() {}),
+            style: TextStyle(color: p.textPrimary),
+            decoration: InputDecoration(
+              labelText: 'Theme name',
+              filled: true,
+              fillColor: p.surface,
+              prefixIcon: Icon(
+                Icons.label_outline_rounded,
+                color: p.textSecondary,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(OasisRadii.lg),
+                borderSide: BorderSide(color: p.border),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(OasisRadii.lg),
+                borderSide: BorderSide(color: p.accent, width: 1.5),
               ),
             ),
           ),
-        );
-      },
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 50,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: p.accent,
+                foregroundColor: p.onAccent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(OasisRadii.lg),
+                ),
+              ),
+              onPressed: _saveTheme,
+              icon: const Icon(Icons.check_rounded),
+              label: const Text(
+                'Save & apply',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

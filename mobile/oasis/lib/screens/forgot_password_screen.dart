@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:oasis/providers/theme_provider.dart';
 import 'package:oasis/services/api_service.dart';
-import 'package:oasis/widgets/glass_card.dart';
-import 'package:provider/provider.dart';
+import 'package:oasis/theme/oasis_tokens.dart';
+import 'package:oasis/widgets/auth_scaffold.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -15,30 +14,44 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _emailController = TextEditingController();
   final _codeController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _apiService = ApiService();
+  final _apiService = ApiService.instance;
 
   bool _isLoading = false;
-  bool _codeSent = false; // Флаг: отправлен ли код
+  bool _codeSent = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _codeController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
 
   Future<void> _sendCode() async {
     if (_emailController.text.isEmpty || !_emailController.text.contains('@')) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Invalid email')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid email')),
+      );
       return;
     }
 
     setState(() => _isLoading = true);
     try {
       await _apiService.forgotPassword(_emailController.text.trim());
-      setState(() => _codeSent = true);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Code sent to email')));
+        setState(() => _codeSent = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Reset code sent if account exists')),
+        );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: OasisColors.danger.withValues(alpha: 0.9),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -46,10 +59,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Future<void> _resetPassword() async {
-    if (_codeController.text.length != 6 ||
+    if (_codeController.text.trim().length != 6 ||
         _passwordController.text.length < 6) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Invalid code or password too short')));
+        const SnackBar(content: Text('Enter 6-digit code and 6+ char password')),
+      );
       return;
     }
 
@@ -62,14 +76,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Password changed! Please login.')),
+          const SnackBar(content: Text('Password updated. Please log in.')),
         );
-        Navigator.pop(context); // Возвращаемся на экран логина
+        Navigator.pop(context);
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: OasisColors.danger.withValues(alpha: 0.9),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -78,152 +96,93 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Provider.of<ThemeProvider>(context).currentTheme;
-
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [theme.startColor, theme.endColor],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        ),
-      ),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: () => Navigator.pop(context),
-          ),
-        ),
-        body: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.lock_reset, size: 80, color: Colors.white),
-                const SizedBox(height: 20),
-                Text(
-                  _codeSent ? 'Reset Password' : 'Forgot Password?',
-                  style: const TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white),
+    final p = context.oasis;
+    return AuthScaffold(
+      showBackButton: true,
+      title: _codeSent ? 'Reset password' : 'Forgot password?',
+      subtitle: _codeSent
+          ? 'Enter the code sent to ${_emailController.text.trim()}'
+          : 'We will send a 6-digit reset code to your email',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!_codeSent)
+            TextField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              style: TextStyle(color: p.textPrimary),
+              onSubmitted: (_) => _sendCode(),
+              decoration: oasisAuthInputDecoration(
+                label: 'Email',
+                icon: Icons.email_outlined,
+                accent: p.accent,
+              ),
+            )
+          else ...[
+            TextField(
+              controller: _codeController,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 8,
+              ),
+              decoration: InputDecoration(
+                counterText: '',
+                hintText: '000000',
+                filled: true,
+                fillColor: p.surfaceSoft,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(OasisRadii.md),
+                  borderSide: BorderSide(color: p.border),
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  _codeSent
-                      ? 'Enter the code sent to ${_emailController.text} and your new password.'
-                      : 'Enter your email address to receive a reset code.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white70, fontSize: 16),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _passwordController,
+              obscureText: true,
+              style: TextStyle(color: p.textPrimary),
+              decoration: oasisAuthInputDecoration(
+                label: 'New password',
+                icon: Icons.lock_outline_rounded,
+                accent: p.accent,
+              ),
+            ),
+          ],
+          const SizedBox(height: 20),
+          SizedBox(
+            height: 50,
+            child: FilledButton(
+              onPressed: _isLoading
+                  ? null
+                  : (_codeSent ? _resetPassword : _sendCode),
+              style: FilledButton.styleFrom(
+                backgroundColor: p.accent,
+                foregroundColor: p.onAccent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(OasisRadii.md),
                 ),
-                const SizedBox(height: 40),
-                GlassCard(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Column(
-                      children: [
-                        if (!_codeSent) ...[
-                          // --- ШАГ 1: Ввод почты ---
-                          TextField(
-                            controller: _emailController,
-                            keyboardType: TextInputType.emailAddress,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: InputDecoration(
-                              labelText: 'Email',
-                              labelStyle:
-                                  const TextStyle(color: Colors.white70),
-                              prefixIcon: const Icon(Icons.email_outlined,
-                                  color: Colors.white70),
-                              border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12)),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(
-                                    color: Colors.white.withOpacity(0.3)),
-                              ),
-                            ),
-                          ),
-                        ] else ...[
-                          // --- ШАГ 2: Ввод кода и пароля ---
-                          TextField(
-                            controller: _codeController,
-                            keyboardType: TextInputType.number,
-                            maxLength: 6,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 24,
-                                letterSpacing: 5),
-                            decoration: InputDecoration(
-                              counterText: "",
-                              hintText: "000000",
-                              hintStyle: TextStyle(
-                                  color: Colors.white.withOpacity(0.3)),
-                              filled: true,
-                              fillColor: Colors.white.withOpacity(0.1),
-                              border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide.none),
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          TextField(
-                            controller: _passwordController,
-                            obscureText: true,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: InputDecoration(
-                              labelText: 'New Password',
-                              labelStyle:
-                                  const TextStyle(color: Colors.white70),
-                              prefixIcon: const Icon(Icons.lock_outline,
-                                  color: Colors.white70),
-                              border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12)),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(
-                                    color: Colors.white.withOpacity(0.3)),
-                              ),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 24),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: ElevatedButton(
-                            onPressed: _isLoading
-                                ? null
-                                : (_codeSent ? _resetPassword : _sendCode),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: theme.startColor,
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12)),
-                            ),
-                            child: _isLoading
-                                ? const CircularProgressIndicator()
-                                : Text(
-                                    _codeSent ? 'Change Password' : 'Send Code',
-                                    style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                          ),
-                        ),
-                      ],
+              ),
+              child: _isLoading
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    )
+                  : Text(
+                      _codeSent ? 'Update password' : 'Send code',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                ),
-              ],
             ),
           ),
-        ),
+        ],
       ),
     );
   }

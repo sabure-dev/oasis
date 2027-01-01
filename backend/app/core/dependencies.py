@@ -15,11 +15,14 @@ async def get_current_user_id(
     token = credentials.credentials
     payload = decode_token(token)
 
-    if not payload:
+    if not payload or payload.get("type") != "access":
         raise InvalidToken("Invalid token")
 
     user_id = payload.get("sub")
     if not user_id:
         raise InvalidToken("Invalid token payload")
 
-    return int(user_id)
+    try:
+        return int(user_id)
+    except (TypeError, ValueError):
+        raise InvalidToken("Invalid token payload")

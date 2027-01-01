@@ -1,12 +1,17 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, BackgroundTasks, status
+from fastapi.responses import RedirectResponse
 
+from config import settings
 from core.dependencies import get_current_user_id
 from users.dependencies import get_user_service, get_current_user
 from users.models import User
-from users.schemas import UserRegister, UserLogin, TokenResponse, RefreshTokenRequest, UserRead, VerificationRequest, \
-    ForgotPasswordRequest, ResetPasswordRequest
+from users.schemas import (
+    UserRegister, UserLogin, TokenResponse, RefreshTokenRequest, UserRead,
+    VerificationRequest, ForgotPasswordRequest, ResetPasswordRequest,
+    MagicLinkRequest, MagicLinkVerifyRequest, QrApproveRequest,
+)
 from users.service import UserService
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -93,3 +98,75 @@ async def reset_password(
         service: Annotated[UserService, Depends(get_user_service)]
 ):
     return await service.reset_password(data.email, data.code, data.new_password)
+
+
+@router.get("/providers")
+async def get_auth_providers(
+        service: Annotated[UserService, Depends(get_user_service)]
+):
+    return service.get_auth_providers()
+
+
+@router.post("/magic-link/request")
+async def request_magic_link(
+        data: MagicLinkRequest,
+        background_tasks: BackgroundTasks,
+        service: Annotated[UserService, Depends(get_user_service)]
+):
+    return await service.request_magic_link(data.email, background_tasks)
+
+
+@router.post("/magic-link/verify", response_model=TokenResponse)
+async def verify_magic_link(
+        data: MagicLinkVerifyRequest,
+        service: Annotated[UserService, Depends(get_user_service)]
+):
+    return await service.verify_magic_link(data.token)
+
+
+@router.post("/qr/start")
+async def start_qr_login(
+        service: Annotated[UserService, Depends(get_user_service)]
+):
+    return await service.start_qr_login()
+
+
+@router.get("/qr/poll/{code}")
+async def poll_qr_login(
+        code: str,
+        service: Annotated[UserService, Depends(get_user_service)]
+):
+    return await service.poll_qr_login(code)
+
+
+@router.post("/qr/approve")
+async def approve_qr_login(
+        data: QrApproveRequest,
+        current_user: Annotated[User, Depends(get_current_user)],
+        service: Annotated[UserService, Depends(get_user_service)]
+):
+    return await service.approve_qr_login(data.code, current_user.id)
+
+
+@router.get("/oauth/{provider}/start")
+async def start_oauth(
+        provider: str,
+        service: Annotated[UserService, Depends(get_user_service)]
+):
+    url = await service.start_oauth(provider)
+    return {"url": url}
+
+
+@router.get("/oauth/{provider}/callback")
+async def oauth_callback(
+        provider: str,
+        code: str,
+        state: str,
+        service: Annotated[UserService, Depends(get_user_service)]
+):
+    tokens = await service.handle_oauth_callback(provider, code, state)
+    dest = (
+        f"{settings.FRONTEND_URL.rstrip('/')}"
+        f"/#access_token={tokens.access_token}&refresh_token={tokens.refresh_token or ''}"
+    )
+    return RedirectResponse(url=dest, status_code=302)

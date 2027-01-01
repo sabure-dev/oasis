@@ -1,0 +1,66 @@
+# Render Blueprint for Oasis Backend (FastAPI + PostgreSQL + Redis/Key Value)
+# Docs: https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: oasis-api
+    runtime: docker
+    rootDir: backend
+    plan: free
+    healthCheckPath: /health
+    # User audio files are stored 100% locally on the client device (IndexedDB / app storage),
+    # so no persistent server disk is required.
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: oasis-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: oasis-redis
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALGORITHM
+        value: HS256
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "30"
+      - key: REFRESH_TOKEN_EXPIRE_DAYS
+        value: "30"
+      - key: INTERNET_ARCHIVE_BASE_URL
+        value: https://archive.org
+      - key: UPLOADS_DIR
+        value: /app/uploads
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "465"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: BACKEND_PUBLIC_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+
+  - type: keyvalue
+    name: oasis-redis
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+
+databases:
+  - name: oasis-db
+    plan: free
+    databaseName: oasis_db
+    user: oasis_user

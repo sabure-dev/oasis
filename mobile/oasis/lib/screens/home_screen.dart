@@ -1,127 +1,849 @@
 import 'package:flutter/material.dart';
+import 'package:oasis/models/track.dart';
+import 'package:oasis/providers/auth_provider.dart';
 import 'package:oasis/providers/player_provider.dart';
 import 'package:oasis/screens/playlist_screen.dart';
 import 'package:oasis/screens/theme_selection_screen.dart';
+import 'package:oasis/services/api_service.dart';
+import 'package:oasis/theme/oasis_tokens.dart';
+import 'package:oasis/widgets/glass_card.dart';
 import 'package:oasis/widgets/playlist_card.dart';
 import 'package:oasis/widgets/track_tile.dart';
 import 'package:provider/provider.dart';
 
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key});
+class HomeScreen extends StatefulWidget {
+  final ValueChanged<int>? onNavigateTab;
+  final ValueChanged<Track>? onOpenItemTracks;
+
+  const HomeScreen({
+    super.key,
+    this.onNavigateTab,
+    this.onOpenItemTracks,
+  });
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final ApiService _apiService = ApiService.instance;
+  final Map<String, List<Track>> _moodCache = {};
+  int _selectedMoodIndex = 0;
+  bool _loadingMood = false;
+  String? _moodError;
+
+  OasisMood get _activeMood => oasisMoods[_selectedMoodIndex];
+  List<Track> get _activeTracks => _moodCache[_activeMood.query] ?? const [];
+
+  @override
+  void initState() {
+    super.initState();
+    final cached = context.read<PlayerProvider>().store.getAllCachedMoodTracks();
+    if (cached.isNotEmpty) {
+      _moodCache.addAll(cached);
+    }
+    _loadMood(_selectedMoodIndex);
+  }
+
+  Future<void> _loadMood(int index, {bool forceRefresh = false}) async {
+    final mood = oasisMoods[index];
+    if (!forceRefresh && _moodCache.containsKey(mood.query)) {
+      setState(() => _moodError = null);
+      return;
+    }
+    setState(() {
+      _loadingMood = true;
+      _moodError = null;
+    });
+    try {
+      final results = await _apiService.search(
+        mood.query,
+        limit: 16,
+        musicOnly: true,
+        sort: 'downloads desc',
+      );
+      if (!mounted) return;
+      context
+          .read<PlayerProvider>()
+          .store
+          .setCachedMoodTracks(mood.query, results);
+      setState(() {
+        _moodCache[mood.query] = results;
+        _loadingMood = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _moodError = e.toString().replaceFirst('Exception: ', '');
+        _loadingMood = false;
+      });
+    }
+  }
+
+  String _greeting() {
+    final hour = DateTime.now().hour;
+    if (hour < 6) return 'Good night';
+    if (hour < 12) return 'Good morning';
+    if (hour < 18) return 'Good afternoon';
+    return 'Good evening';
+  }
 
   @override
   Widget build(BuildContext context) {
-    final playerProvider = Provider.of<PlayerProvider>(context);
-    final playlists = playerProvider.playlists;
-    final recentTracks = playerProvider.recentTracks;
+    final p = context.oasis;
+    final player = context.watch<PlayerProvider>();
+    final user = context.watch<AuthProvider>().currentUser;
+    final playlists = player.playlists;
+    final recent = player.recentTracks;
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    final hPad = isWide ? 32.0 : 18.0;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final tracks = _activeTracks;
+    final quickPicks = tracks.take(8).toList();
+    final featuredAlbums =
+        tracks.length > 4 ? tracks.skip(2).take(10).toList() : tracks;
+
+    // Theme-adaptive hero wash — stays harmonious with every preset palette
+    final adaptiveAccent = _activeMood.label == 'All'
+        ? p.accent
+        : Color.lerp(p.accent, _activeMood.tint, 0.28)!;
+    final washColor = Color.lerp(
+      p.background,
+      adaptiveAccent,
+      p.isDark ? 0.18 : 0.12,
+    )!;
 
     return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'o a s i s',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w400,
+      backgroundColor: p.background,
+      body: Stack(
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 420,
+            child: IgnorePointer(
+              child: AnimatedContainer(
+                duration: reducedMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 460),
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      washColor,
+                      washColor.withValues(alpha: 0.55),
+                      washColor.withValues(alpha: 0.16),
+                      washColor.withValues(alpha: 0.0),
+                    ],
+                    stops: const [0.0, 0.38, 0.72, 1.0],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            bottom: false,
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    hPad,
+                    isWide ? 42 : 34,
+                    hPad,
+                    16,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: Row(
+                      children: [
+                        if (!isWide) ...[
+                          OasisLogoMark(size: 32, accent: p.accent),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      _greeting(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: OasisText.pageTitle.copyWith(
+                                        color: p.textPrimary,
+                                        fontSize: isWide ? 36 : 30,
+                                      ),
+                                    ),
+                                  ),
+                                  if (context.watch<AuthProvider>().isOffline ||
+                                      player.backendOffline) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: p.surface.withValues(alpha: 0.72),
+                                        borderRadius: BorderRadius.circular(
+                                          OasisRadii.pill,
+                                        ),
+                                        border: Border.all(color: p.border),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.wifi_off_rounded,
+                                            size: 12,
+                                            color: p.textSecondary,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            'Offline',
+                                            style: TextStyle(
+                                              color: p.textSecondary,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              if (user != null) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  user.username,
+                                  style: OasisText.subtitle
+                                      .copyWith(color: p.textSecondary),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (tracks.isNotEmpty)
+                          IconButton(
+                            tooltip: 'Surprise me',
+                            icon: Icon(
+                              Icons.casino_outlined,
+                              color: p.accent,
+                            ),
+                            onPressed: () {
+                              final shuffled = List<Track>.from(tracks)
+                                ..shuffle();
+                              player.play(shuffled.first, playlist: shuffled);
+                            },
+                          ),
+                        IconButton(
+                          tooltip: 'Search',
+                          icon: Icon(Icons.search_rounded, color: p.textPrimary),
+                          onPressed: () => widget.onNavigateTab?.call(1),
+                        ),
+                        if (!isWide)
+                          IconButton(
+                            tooltip: 'Appearance',
+                            icon: Icon(
+                              Icons.palette_outlined,
+                              color: p.textPrimary,
+                            ),
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const ThemeSelectionScreen(),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const ThemeSelectionScreen()),
+                ),
+                // Cozy pastel mood chips
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 40,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.symmetric(horizontal: hPad),
+                      itemCount: oasisMoods.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final mood = oasisMoods[index];
+                        final selected = index == _selectedMoodIndex;
+                        return GestureDetector(
+                          onTap: () {
+                            if (_selectedMoodIndex == index) return;
+                            setState(() => _selectedMoodIndex = index);
+                            _loadMood(index);
+                          },
+                          child: AnimatedContainer(
+                            duration: reducedMotion
+                                ? Duration.zero
+                                : const Duration(milliseconds: 220),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selected ? p.accent : p.surface,
+                              borderRadius:
+                                  BorderRadius.circular(OasisRadii.pill),
+                              border: Border.all(
+                                color: selected ? p.accent : p.border,
+                              ),
+                              boxShadow: selected
+                                  ? [
+                                      BoxShadow(
+                                        color: p.accent.withValues(alpha: 0.28),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Text(
+                              mood.label,
+                              style: TextStyle(
+                                color: selected ? p.onAccent : p.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                    icon: const Icon(Icons.palette, color: Colors.white),
-                    tooltip: 'Themes',
+                  ),
+                ),
+                // Quick picks
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(hPad, 28, hPad, 14),
+                  sliver: SliverToBoxAdapter(
+                    child: OasisSectionHeader(
+                      eyebrow: 'Start listening · ${_activeMood.label}',
+                      title: 'Quick picks',
+                      trailing: quickPicks.isNotEmpty
+                          ? OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: p.textPrimary,
+                                backgroundColor: p.surface,
+                                side: BorderSide(color: p.border),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 6,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius:
+                                      BorderRadius.circular(OasisRadii.pill),
+                                ),
+                              ),
+                              onPressed: () => player.play(
+                                quickPicks.first,
+                                playlist: quickPicks,
+                              ),
+                              child: const Text(
+                                'Play all',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: _loadingMood && quickPicks.isEmpty
+                      ? const SizedBox(
+                          height: 220,
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      : _moodError != null && quickPicks.isEmpty
+                          ? Padding(
+                              padding: EdgeInsets.symmetric(horizontal: hPad),
+                              child: GlassCard(
+                                borderRadius: OasisRadii.lg,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.wifi_off_rounded,
+                                      size: 20,
+                                      color: p.textSecondary,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Offline mode',
+                                            style: OasisText.body.copyWith(
+                                              color: p.textPrimary,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Your playlists, history, and saved music stay available below.',
+                                            style: OasisText.caption.copyWith(
+                                              color: p.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => _loadMood(
+                                        _selectedMoodIndex,
+                                        forceRefresh: true,
+                                      ),
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : _QuickPicksGrid(
+                              tracks: quickPicks,
+                              isWide: isWide,
+                              hPad: hPad,
+                              onOpenTracklist: widget.onOpenItemTracks,
+                            ),
+                ),
+                if (featuredAlbums.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(hPad, 30, hPad, 14),
+                    sliver: SliverToBoxAdapter(
+                      child: OasisSectionHeader(
+                        eyebrow: 'Internet Archive',
+                        title: 'Featured releases',
+                        trailing: TextButton(
+                          onPressed: () => widget.onNavigateTab?.call(1),
+                          child: Text(
+                            'Explore all',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: CoverFlowCarousel(
+                      height: 248,
+                      viewportFraction: isWide ? 0.27 : 0.56,
+                      initialIndex: 2,
+                      itemCount: featuredAlbums.length,
+                      itemBuilder: (context, index, isFocused) {
+                        final item = featuredAlbums[index];
+                        return _SquareAlbumCard(
+                          track: item,
+                          onTap: () {
+                            if (widget.onOpenItemTracks != null) {
+                              widget.onOpenItemTracks!(item);
+                            } else {
+                              player.play(item, playlist: featuredAlbums);
+                            }
+                          },
+                          onQuickPlay: () =>
+                              player.play(item, playlist: featuredAlbums),
+                        );
+                      },
+                    ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 20),
-
-              // Playlists Section
-              const Text(
-                'Your playlists',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w300),
-              ),
-              const SizedBox(height: 15),
-              SizedBox(
-                height: 180,
-                child: playlists.isEmpty
-                    ? const Center(
-                        child: Text('No playlists yet',
-                            style: TextStyle(color: Colors.white54)))
-                    : ListView.builder(
+                if (playlists.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(hPad, 26, hPad, 12),
+                    sliver: SliverToBoxAdapter(
+                      child: OasisSectionHeader(
+                        title: 'Your playlists',
+                        trailing: TextButton(
+                          onPressed: () => widget.onNavigateTab?.call(2),
+                          child: Text(
+                            'See all',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 214,
+                      child: ListView.separated(
                         scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.symmetric(horizontal: hPad - 6),
                         itemCount: playlists.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 6),
                         itemBuilder: (context, index) {
                           final playlist = playlists[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 15.0),
+                          return StaggeredReveal(
+                            index: index,
                             child: PlaylistCard(
                               playlist: playlist,
-                              onTap: () {
-                                // ПЕРЕХОД НА ЭКРАН ПЛЕЙЛИСТА
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        PlaylistScreen(playlist: playlist),
-                                  ),
-                                );
-                              },
+                              onTap: () =>
+                                  PlaylistScreen.open(context, playlist),
                             ),
                           );
                         },
                       ),
-              ),
-
-              const SizedBox(height: 20),
-
-              // Recently Played Section
-              const Text(
-                'Listened to recently',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w300),
-              ),
-              const SizedBox(height: 15),
-              Expanded(
-                child: recentTracks.isEmpty
-                    ? const Center(
-                        child: Text('Start listening...',
-                            style: TextStyle(color: Colors.white54)))
-                    : ListView.builder(
-                        itemCount: recentTracks.length,
-                        itemBuilder: (context, index) {
-                          final track = recentTracks[index];
-
-                          // Определяем состояние этого конкретного трека
-                          final isCurrent =
-                              playerProvider.currentTrack?.id == track.id;
-                          final isPlaying =
-                              isCurrent && playerProvider.isPlaying;
-
-                          return TrackTile(
+                    ),
+                  ),
+                ],
+                if (recent.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(hPad, 24, hPad, 10),
+                    sliver: SliverToBoxAdapter(
+                      child: OasisSectionHeader(
+                        eyebrow: 'Jump back in',
+                        title: 'Recently played',
+                        trailing: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: p.textSecondary,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            shape: RoundedRectangleBorder(
+                              borderRadius:
+                                  BorderRadius.circular(OasisRadii.pill),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.delete_sweep_outlined,
+                            size: 17,
+                          ),
+                          label: const Text(
+                            'Clear',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onPressed: () {
+                            final snapshot = List<Track>.from(recent);
+                            final messenger = ScaffoldMessenger.of(context);
+                            player.clearHistory();
+                            messenger
+                              ..clearSnackBars()
+                              ..showSnackBar(
+                                SnackBar(
+                                  content: const Text('Cleared listening history'),
+                                  action: SnackBarAction(
+                                    label: 'Undo',
+                                    onPressed: () =>
+                                        player.restoreRecent(snapshot),
+                                  ),
+                                ),
+                              );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: hPad - 10),
+                    sliver: SliverList.builder(
+                      itemCount: recent.take(8).length,
+                      itemBuilder: (context, index) {
+                        final track = recent[index];
+                        final isCurrent = player.currentTrack?.id == track.id;
+                        return AnimatedRemovableItem(
+                          key: ValueKey('recent_${track.id}'),
+                          onRemove: () {
+                            final snapshot = List<Track>.from(recent);
+                            final messenger = ScaffoldMessenger.of(context);
+                            player.removeFromRecent(track);
+                            messenger
+                              ..clearSnackBars()
+                              ..showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Removed "${track.title}" from history',
+                                  ),
+                                  action: SnackBarAction(
+                                    label: 'Undo',
+                                    onPressed: () =>
+                                        player.restoreRecent(snapshot),
+                                  ),
+                                ),
+                              );
+                          },
+                          builder: (context, triggerRemove) => TrackTile(
                             track: track,
                             isCurrent: isCurrent,
-                            isPlaying: isPlaying,
-                            onTap: () => playerProvider.play(track),
-                          );
-                        },
+                            isPlaying: isCurrent && player.isPlaying,
+                            onTap: () => player.play(track, playlist: recent),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Play next',
+                                  icon: Icon(
+                                    Icons.playlist_play_rounded,
+                                    color: p.textTertiary,
+                                    size: 20,
+                                  ),
+                                  onPressed: () {
+                                    player.playNextInQueue(track);
+                                    ScaffoldMessenger.of(context)
+                                      ..clearSnackBars()
+                                      ..showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Queued "${track.title}" next',
+                                          ),
+                                        ),
+                                      );
+                                  },
+                                ),
+                                IconButton(
+                                  tooltip: 'Remove from history',
+                                  icon: Icon(
+                                    Icons.close_rounded,
+                                    color: p.textTertiary,
+                                    size: 18,
+                                  ),
+                                  onPressed: triggerRemove,
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SliverToBoxAdapter(child: SizedBox(height: 150)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickPicksGrid extends StatelessWidget {
+  final List<Track> tracks;
+  final bool isWide;
+  final double hPad;
+  final ValueChanged<Track>? onOpenTracklist;
+
+  const _QuickPicksGrid({
+    required this.tracks,
+    required this.isWide,
+    required this.hPad,
+    this.onOpenTracklist,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.oasis;
+    final player = context.watch<PlayerProvider>();
+    if (tracks.isEmpty) return const SizedBox.shrink();
+
+    if (isWide) {
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: hPad - 10),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final cols = constraints.maxWidth >= 680 ? 2 : 1;
+            const spacing = 12.0;
+            final itemWidth =
+                (constraints.maxWidth - (cols - 1) * spacing) / cols;
+            return Wrap(
+              spacing: spacing,
+              runSpacing: 2,
+              children: tracks.map((track) {
+                final isCurrent = player.currentTrack?.id == track.id;
+                return SizedBox(
+                  width: itemWidth,
+                  child: TrackTile(
+                    track: track,
+                    isCurrent: isCurrent,
+                    isPlaying: isCurrent && player.isPlaying,
+                    subtitle: track.downloads > 0
+                        ? '${track.artist} · ↓ ${track.downloads}'
+                        : track.artist,
+                    onTap: () => player.play(track, playlist: tracks),
+                    trailing: onOpenTracklist != null
+                        ? IconButton(
+                            tooltip: 'Open tracklist',
+                            icon: Icon(
+                              Icons.more_vert_rounded,
+                              color: p.textTertiary,
+                              size: 19,
+                            ),
+                            onPressed: () => onOpenTracklist!(track),
+                          )
+                        : null,
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
+      );
+    }
+
+    const perCol = 4;
+    final colCount = (tracks.length / perCol).ceil();
+    final colWidth = MediaQuery.sizeOf(context).width * 0.84;
+
+    return SizedBox(
+      height: 274,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: hPad - 8),
+        itemCount: colCount,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, colIndex) {
+          final slice = tracks.skip(colIndex * perCol).take(perCol).toList();
+          return SizedBox(
+            width: colWidth,
+            child: Column(
+              children: slice.map((track) {
+                final isCurrent = player.currentTrack?.id == track.id;
+                return TrackTile(
+                  track: track,
+                  isCurrent: isCurrent,
+                  isPlaying: isCurrent && player.isPlaying,
+                  onTap: () => player.play(track, playlist: tracks),
+                );
+              }).toList(),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SquareAlbumCard extends StatefulWidget {
+  final Track track;
+  final VoidCallback onTap;
+  final VoidCallback onQuickPlay;
+
+  const _SquareAlbumCard({
+    required this.track,
+    required this.onTap,
+    required this.onQuickPlay,
+  });
+
+  @override
+  State<_SquareAlbumCard> createState() => _SquareAlbumCardState();
+}
+
+class _SquareAlbumCardState extends State<_SquareAlbumCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.oasis;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: 172,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(OasisRadii.md),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.shadow,
+                      blurRadius: 14,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Stack(
+                  children: [
+                    OasisArtwork(
+                      url: widget.track.albumCover,
+                      size: 172,
+                      radius: OasisRadii.md,
+                    ),
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 160),
+                        opacity: _hovered ? 1.0 : 0.0,
+                        child: Material(
+                          color: p.accent,
+                          shape: const CircleBorder(),
+                          elevation: 4,
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: widget.onQuickPlay,
+                            child: SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: Icon(
+                                Icons.play_arrow_rounded,
+                                color: p.onAccent,
+                                size: 24,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                widget.track.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  letterSpacing: -0.15,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.track.artist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: OasisText.caption.copyWith(
+                  color: p.textTertiary,
+                  fontSize: 12.5,
+                ),
               ),
             ],
           ),

@@ -17,6 +17,13 @@ class UserRegister(BaseModel):
             raise ValueError('Username can only contain letters, numbers, _ and -')
         return v
 
+    @field_validator('password')
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if len(v) < 6:
+            raise ValueError('Password must be at least 6 characters')
+        return v
+
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -56,3 +63,15 @@ class ResetPasswordRequest(BaseModel):
     email: EmailStr
     code: str
     new_password: str
+
+
+class MagicLinkRequest(BaseModel):
+    email: EmailStr
+
+
+class MagicLinkVerifyRequest(BaseModel):
+    token: str
+
+
+class QrApproveRequest(BaseModel):
+    code: str

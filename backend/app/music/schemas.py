@@ -3,7 +3,7 @@ from typing import List, Optional
 
 
 class TrackBase(BaseModel):
-    id: int
+    id: str
     title: str
     artist: str
     album: Optional[str] = None

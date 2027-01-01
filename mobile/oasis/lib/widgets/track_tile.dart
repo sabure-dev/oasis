@@ -2,15 +2,16 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:oasis/models/track.dart';
-import 'package:oasis/widgets/glass_card.dart';
+import 'package:oasis/theme/oasis_tokens.dart';
 
-class TrackTile extends StatelessWidget {
+class TrackTile extends StatefulWidget {
   final Track track;
   final VoidCallback onTap;
   final bool isPlaying;
   final bool isCurrent;
   final Widget? trailing;
   final String? subtitle;
+  final int? trackNumber;
 
   const TrackTile({
     super.key,
@@ -20,101 +21,161 @@ class TrackTile extends StatelessWidget {
     this.isCurrent = false,
     this.trailing,
     this.subtitle,
+    this.trackNumber,
   });
 
   @override
+  State<TrackTile> createState() => _TrackTileState();
+}
+
+class _TrackTileState extends State<TrackTile> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Padding(
-        padding: const EdgeInsets.only(bottom: 8.0),
-        child: GlassCard(
-          // Оборачиваем в Material для правильной отрисовки чернильных эффектов (InkWell)
-          child: Material(
-            type: MaterialType.transparency,
-            child: ListTile(
-              onTap: onTap,
-              // [FIX] Закругляем эффекты наведения/нажатия
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16)),
-              // ------------------------------------------
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              dense: true,
+    final p = context.oasis;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
 
-              // --- ОБЛОЖКА С ОВЕРЛЕЕМ ---
-              leading: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: SizedBox(
-                  width: 40,
-                  height: 40,
-                  child: Stack(
-                    children: [
-                      // 1. Сама картинка (фоном)
-                      Positioned.fill(
-                        child: Image.network(
-                          track.albumCover,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            color: Colors.white10,
-                            child: const Icon(Icons.music_note,
-                                color: Colors.white),
-                          ),
-                        ),
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 3.0),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(14),
+            hoverColor: p.accent.withValues(alpha: 0.07),
+            highlightColor: p.accent.withValues(alpha: 0.12),
+            child: AnimatedContainer(
+              duration: reducedMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                color: widget.isCurrent
+                    ? p.accent.withValues(alpha: p.isDark ? 0.16 : 0.12)
+                    : (_hovered
+                        ? p.surface.withValues(alpha: p.isDark ? 0.6 : 0.78)
+                        : Colors.transparent),
+                border: widget.isCurrent
+                    ? Border.all(color: p.accent.withValues(alpha: 0.30))
+                    : Border.all(color: Colors.transparent),
+              ),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Row(
+                  children: [
+                    if (widget.trackNumber != null)
+                      SizedBox(
+                        width: 26,
+                        child: widget.isCurrent
+                            ? Center(
+                                child: widget.isPlaying
+                                    ? _PlayingIndicator(color: p.accent)
+                                    : Icon(
+                                        Icons.pause_rounded,
+                                        color: p.accent,
+                                        size: 16,
+                                      ),
+                              )
+                            : Text(
+                                '${widget.trackNumber}'.padLeft(2, '0'),
+                                textAlign: TextAlign.center,
+                                style: OasisText.caption.copyWith(
+                                  color: p.textTertiary,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
                       ),
-
-                      // 2. Затемнение (только если играет)
-                      if (isCurrent && isPlaying)
-                        Positioned.fill(
-                          child: Container(
-                            color: Colors.black
-                                .withOpacity(0.4), // Полупрозрачный черный
+                    if (widget.trackNumber != null) const SizedBox(width: 8),
+                    AnimatedScale(
+                      scale: reducedMotion ? 1.0 : (_hovered ? 1.05 : 1.0),
+                      duration: reducedMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 160),
+                      child: OasisArtwork(
+                        url: widget.track.albumCover,
+                        size: 46,
+                        radius: 10,
+                        fallbackColor: p.accent,
+                        overlay: widget.isCurrent
+                            ? ColoredBox(
+                                color: Colors.black.withValues(alpha: 0.42),
+                                child: Center(
+                                  child: widget.isPlaying
+                                      ? const _PlayingIndicator(
+                                          color: Colors.white,
+                                        )
+                                      : const Icon(
+                                          Icons.pause_rounded,
+                                          color: Colors.white,
+                                          size: 20,
+                                        ),
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.track.title,
+                            style: TextStyle(
+                              color: widget.isCurrent
+                                  ? p.accent
+                                  : p.textPrimary,
+                              fontWeight: widget.isCurrent
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              fontSize: 14.5,
+                              letterSpacing: -0.15,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2.5),
+                          Text(
+                            widget.subtitle ?? widget.track.artist,
+                            style: OasisText.subtitle.copyWith(
+                              fontSize: 12.5,
+                              color: p.textSecondary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    widget.trailing ??
+                        Text(
+                          widget.track.formattedDuration,
+                          style: OasisText.caption.copyWith(
+                            color: p.textTertiary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
-
-                      // 3. Анимация (по центру)
-                      if (isCurrent && isPlaying)
-                        const Center(
-                          child: _PlayingIndicator(color: Colors.white),
-                        ),
-                    ],
-                  ),
+                  ],
                 ),
               ),
-              // ---------------------------
-
-              title: Text(
-                track.title,
-                style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w500,
-                    fontSize: 15,
-                    letterSpacing: isCurrent ? 2 : 0.5),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-
-              subtitle: Text(
-                subtitle ?? track.artist,
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 13,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-
-              // В trailing теперь просто кнопка или время, анимация переехала влево
-              trailing: trailing ??
-                  Text(
-                    track.formattedDuration,
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  ),
             ),
           ),
-        ));
+        ),
+      ),
+    );
   }
 }
 
-// --- ВИДЖЕТ АНИМАЦИИ ---
 class _PlayingIndicator extends StatefulWidget {
   final Color color;
 
@@ -126,14 +187,14 @@ class _PlayingIndicator extends StatefulWidget {
 
 class _PlayingIndicatorState extends State<_PlayingIndicator>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
+  late final AnimationController _controller;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 600),
+      duration: const Duration(milliseconds: 680),
     )..repeat(reverse: true);
   }
 
@@ -145,38 +206,35 @@ class _PlayingIndicatorState extends State<_PlayingIndicator>
 
   @override
   Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    if (reducedMotion) {
+      return Icon(Icons.graphic_eq_rounded, color: widget.color, size: 18);
+    }
     return SizedBox(
-      width: 24,
-      height: 12,
+      width: 20,
+      height: 14,
       child: AnimatedBuilder(
         animation: _controller,
-        builder: (context, child) {
+        builder: (_, __) {
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              _buildBar(0),
-              _buildBar(1),
-              _buildBar(2),
-            ],
+            children: List.generate(3, (i) {
+              final wave =
+                  (math.sin((_controller.value * math.pi * 2) + i * 1.4) + 1) /
+                      2;
+              final h = 4.0 + wave * 10.0;
+              return Container(
+                width: 3,
+                height: h,
+                decoration: BoxDecoration(
+                  color: widget.color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              );
+            }),
           );
         },
-      ),
-    );
-  }
-
-  Widget _buildBar(int index) {
-    final double t = _controller.value;
-    final double heightFactor =
-        (math.sin((t * math.pi * 2) + (index * 2)) + 1) / 2;
-    final double height = 2.0 + (10.0 * heightFactor);
-
-    return Container(
-      width: 4, // Столбики чуть тоньше
-      height: height,
-      decoration: BoxDecoration(
-        color: widget.color,
-        borderRadius: BorderRadius.circular(2),
       ),
     );
   }

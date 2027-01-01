@@ -1,3 +1,5 @@
+from typing import Optional
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +14,7 @@ class UserRepository:
             username: str,
             email: str,
             password: str,
-            ext_password_encrypted: str,
+            ext_password_encrypted: Optional[str] = None,
     ) -> User:
         hashed_password = hash_password(password)
         user = User(

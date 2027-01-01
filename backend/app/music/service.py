@@ -1,166 +1,124 @@
-import aiohttp
+from typing import Optional
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import settings, DAB_SESSION_TTL_SECONDS
-from core.exceptions import InvalidToken, UpstreamServiceError
+from config import settings
 from music.models import Playlist, Track
-from music.repository import DabRepository
-from music.schemas import TrackBase
-from redis_client import redis_client
+from music.repository import InternetArchiveRepository, MusicRepository
+from music.schemas import TrackBase, PlaylistResponse
 
 
-class DabSessionCache:
-    @staticmethod
-    def _get_cache_key(user_id: int) -> str:
-        return f"dab_session:{user_id}"
-
-    @staticmethod
-    async def get_session(user_id: int) -> str | None:
-        cache_key = DabSessionCache._get_cache_key(user_id)
-        return await redis_client.get(cache_key)
-
-    @staticmethod
-    async def set_session(user_id: int, session: str):
-        cache_key = DabSessionCache._get_cache_key(user_id)
-        await redis_client.set(cache_key, session, ex=DAB_SESSION_TTL_SECONDS)
-
-    @staticmethod
-    async def invalidate(user_id: int):
-        cache_key = DabSessionCache._get_cache_key(user_id)
-        await redis_client.delete(cache_key)
-
-
-class DabAuthService:
-    @staticmethod
-    async def register(username: str, email: str, password: str):
-        url = f"{settings.DAB_API_URL}/auth/register"
-        user_data = {
-            "username": username,
-            "email": email,
-            "password": password
-        }
-        headers = {"User-Agent": settings.SECRET_USER_AGENT}
-
-        async with aiohttp.ClientSession() as session:
-            try:
-                async with session.post(
-                        url,
-                        json=user_data,
-                        headers=headers
-                ) as resp:
-                    if resp.status != 201:
-                        text = await resp.text()
-                        raise UpstreamServiceError(f"DAB registration failed: {text}")
-            except aiohttp.ClientError as e:
-                raise UpstreamServiceError(f"Connection to DAB failed: {str(e)}")
-
-    @staticmethod
-    async def login(email: str, password: str) -> str:
-        url = f"{settings.DAB_API_URL}/auth/login"
-        user_data = {"email": email, "password": password}
-        headers = {"User-Agent": settings.SECRET_USER_AGENT}
-
-        async with aiohttp.ClientSession() as session:
-            try:
-                async with session.post(
-                        url,
-                        json=user_data,
-                        headers=headers
-                ) as resp:
-                    if resp.status != 200:
-                        text = await resp.text()
-                        raise UpstreamServiceError(f"DAB login failed: {text}")
-
-                    session_cookie = resp.cookies.get("session")
-                    if not session_cookie:
-                        raise UpstreamServiceError("No session cookie from DAB API")
-
-                    return session_cookie.value
-            except aiohttp.ClientError as e:
-                raise UpstreamServiceError(f"Connection to DAB failed: {str(e)}")
+def serialize_playlist(playlist: Playlist) -> PlaylistResponse:
+    tracks = [
+        TrackBase(
+            id=t.source_id,
+            title=t.title,
+            artist=t.artist,
+            album=t.album,
+            album_cover=t.album_cover,
+            duration=t.duration,
+        )
+        for t in (playlist.tracks or [])
+    ]
+    return PlaylistResponse(
+        id=playlist.id,
+        name=playlist.name,
+        cover_image=playlist.cover_image,
+        tracks=tracks,
+    )
 
 
 class MusicService:
     def __init__(self, user_id: int, db: AsyncSession):
         self.user_id = user_id
         self.db = db
-        self.repository: DabRepository | None = None
+        self.repository: Optional[MusicRepository] = None
 
-    async def _get_repository(self) -> DabRepository:
+    def _get_repository(self) -> MusicRepository:
         if self.repository is None:
-            dab_session = await DabSessionCache.get_session(self.user_id)
-
-            if not dab_session:
-                raise InvalidToken("DAB session expired, please login again")
-
-            headers = {"User-Agent": settings.SECRET_USER_AGENT}
-
-            self.repository = DabRepository(
-                api_base_url=settings.DAB_API_URL,
-                dab_session=dab_session,
-                headers=headers,
+            self.repository = InternetArchiveRepository(
+                base_url=settings.INTERNET_ARCHIVE_BASE_URL,
             )
-
         return self.repository
 
-    async def search_tracks(self, query: str, offset: int = 0) -> list[dict]:
-        repo = await self._get_repository()
-        return await repo.search_tracks(query, offset)
+    async def search_tracks(
+            self,
+            query: str,
+            offset: int = 0,
+            limit: int = 20,
+            music_only: bool = True,
+            sort: str = "downloads desc",
+    ) -> list[dict]:
+        repo = self._get_repository()
+        return await repo.search_tracks(
+            query=query,
+            offset=offset,
+            limit=limit,
+            music_only=music_only,
+            sort=sort,
+        )
 
-    async def stream_track(self, track_id: int) -> dict:
-        repo = await self._get_repository()
+    async def get_item_tracks(self, identifier: str) -> list[dict]:
+        repo = self._get_repository()
+        return await repo.get_item_tracks(identifier)
+
+    async def stream_track(self, track_id: str) -> dict:
+        repo = self._get_repository()
         return await repo.stream_track(track_id)
 
     async def close(self):
         if self.repository:
             await self.repository.close()
 
-    async def get_playlists(self):
+    async def get_playlists(self) -> list[PlaylistResponse]:
         result = await self.db.execute(
             select(Playlist).where(Playlist.user_id == self.user_id)
         )
-        return result.scalars().all()
+        return [serialize_playlist(p) for p in result.scalars().all()]
 
-    async def create_playlist(self, name: str):
+    async def create_playlist(self, name: str) -> PlaylistResponse:
         query = select(Playlist).where(
             Playlist.user_id == self.user_id,
-            Playlist.name == name
+            Playlist.name == name,
         )
         result = await self.db.execute(query)
         existing_playlist = result.scalars().first()
 
         if existing_playlist:
-            return existing_playlist
+            return serialize_playlist(existing_playlist)
 
         new_playlist = Playlist(name=name, user_id=self.user_id)
         self.db.add(new_playlist)
         await self.db.commit()
         await self.db.refresh(new_playlist)
-        return new_playlist
+        return serialize_playlist(new_playlist)
 
-    async def delete_playlist(self, playlist_id: int):
+    async def delete_playlist(self, playlist_id: int) -> bool:
         playlist = await self.db.get(Playlist, playlist_id)
-        if playlist and playlist.user_id == self.user_id:
-            await self.db.delete(playlist)
-            await self.db.commit()
+        if not playlist or playlist.user_id != self.user_id:
+            return False
+        await self.db.delete(playlist)
+        await self.db.commit()
+        return True
 
-    async def add_track_to_playlist(self, playlist_id: int, track_data: TrackBase):
+    async def add_track_to_playlist(self, playlist_id: int, track_data: TrackBase) -> Optional[PlaylistResponse]:
         playlist = await self.db.get(Playlist, playlist_id)
         if not playlist or playlist.user_id != self.user_id:
             return None
 
-        result = await self.db.execute(select(Track).where(Track.source_id == str(track_data.id)))
+        source_id = str(track_data.id)
+        result = await self.db.execute(select(Track).where(Track.source_id == source_id))
         track = result.scalar_one_or_none()
 
         if not track:
             track = Track(
-                source_id=str(track_data.id),
+                source_id=source_id,
                 title=track_data.title,
                 artist=track_data.artist,
                 album=track_data.album,
                 album_cover=track_data.album_cover,
-                duration=track_data.duration
+                duration=track_data.duration,
             )
             self.db.add(track)
             await self.db.commit()
@@ -171,9 +129,9 @@ class MusicService:
             await self.db.commit()
             await self.db.refresh(playlist)
 
-        return playlist
+        return serialize_playlist(playlist)
 
-    async def remove_track_from_playlist(self, playlist_id: int, track_source_id: str):
+    async def remove_track_from_playlist(self, playlist_id: int, track_source_id: str) -> Optional[PlaylistResponse]:
         playlist = await self.db.get(Playlist, playlist_id)
         if not playlist or playlist.user_id != self.user_id:
             return None
@@ -182,5 +140,6 @@ class MusicService:
         if track_to_remove:
             playlist.tracks.remove(track_to_remove)
             await self.db.commit()
+            await self.db.refresh(playlist)
 
-        return playlist
+        return serialize_playlist(playlist)

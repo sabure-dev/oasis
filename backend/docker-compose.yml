@@ -9,12 +9,24 @@ services:
     environment:
       - DATABASE_URL=postgresql+asyncpg://oasis_user:oasis_password@postgres:5432/oasis_db
       - REDIS_URL=redis://redis:6379/0
-      - DAB_API_URL=${DAB_API_URL}
-      - SECRET_USER_AGENT=${SECRET_USER_AGENT}
-      - SECRET_KEY=${SECRET_KEY}
+      - INTERNET_ARCHIVE_BASE_URL=${INTERNET_ARCHIVE_BASE_URL:-https://archive.org}
+      - SECRET_KEY=${SECRET_KEY:-dev-secret-change-me}
       - ALGORITHM=HS256
       - ACCESS_TOKEN_EXPIRE_MINUTES=30
-      - REFRESH_TOKEN_EXPIRE_DAYS=7
+      - REFRESH_TOKEN_EXPIRE_DAYS=30
+      - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
+      - SMTP_PORT=${SMTP_PORT:-465}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:8085}
+      - BACKEND_PUBLIC_URL=${BACKEND_PUBLIC_URL:-http://localhost:8000}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
+      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
+      - UPLOADS_DIR=/app/uploads
+    volumes:
+      - uploads_data:/app/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -69,4 +81,6 @@ volumes:
   postgres_data:
     driver: local
   redis_data:
+    driver: local
+  uploads_data:
     driver: local

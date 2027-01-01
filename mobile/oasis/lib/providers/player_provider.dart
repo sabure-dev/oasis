@@ -1,123 +1,628 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
-import 'package:isar/isar.dart';
+import 'package:flutter/foundation.dart';
 import 'package:oasis/models/playlist.dart';
+import 'package:oasis/models/saved_collection.dart';
 import 'package:oasis/models/track.dart';
 import 'package:oasis/services/api_service.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:oasis/services/audio_cache.dart';
+import 'package:oasis/services/audio_player_handler.dart';
+import 'package:oasis/services/local_audio_store.dart';
+import 'package:oasis/services/local_store.dart';
+import 'package:oasis/services/media_session.dart';
+import 'package:oasis/services/storage_backend.dart';
 
-import '../services/audio_player_handler.dart';
+enum LoopMode { off, all, one }
 
 class PlayerProvider with ChangeNotifier {
-  final ApiService _apiService = ApiService();
+  final ApiService _apiService = ApiService.instance;
   final AudioHandler _audioHandler;
-  final Isar isar;
+  final LocalStore store;
+  final math.Random _rng = math.Random();
 
   bool _isSyncing = false;
+  bool _isAuthenticated = false;
+  bool _isBuffering = false;
+  String? _lastError;
+
   Track? _currentTrack;
   List<Track> _currentPlaylist = [];
   int _currentIndex = -1;
   bool _isPlaying = false;
   double _volume = 1.0;
+  double _playbackRate = 1.0;
+  bool _isShuffle = false;
+  LoopMode _loopMode = LoopMode.off;
 
   Duration _totalDuration = Duration.zero;
   Duration _currentPosition = Duration.zero;
 
   List<Playlist> _playlists = [];
-
-  // Этот список должен загружаться из БД при старте!
   final List<Track> _recentTracks = [];
+  List<Track> _uploadedTracks = [];
+  bool _loadingUploads = false;
+  final Set<String> _downloadingIds = {};
+  final Map<String, double> _downloadProgress = {};
 
-  final StreamController<List<int>> _favoritesController =
-      StreamController<List<int>>.broadcast();
+  // Sleep timer state
+  Timer? _sleepTimer;
+  Duration? _sleepRemaining;
+  bool _sleepAtTrackEnd = false;
+  double? _preFadeVolume;
+  double _lastNonZeroVolume = 0.8;
+  DateTime _lastMediaSessionSync = DateTime.fromMillisecondsSinceEpoch(0);
+  int _lastListeningTickSec = -1;
+  int _unsavedListeningSec = 0;
+
+  final StreamController<List<String>> _favoritesController =
+      StreamController<List<String>>.broadcast();
+
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  StreamSubscription<PlayerState>? _stateSub;
+  StreamSubscription<Duration>? _durationSub;
+  StreamSubscription<Duration>? _positionSub;
 
   Track? get currentTrack => _currentTrack;
-
+  List<Track> get currentQueue => List.unmodifiable(_currentPlaylist);
+  int get currentQueueIndex => _currentIndex;
   bool get isPlaying => _isPlaying;
+  bool get isBuffering => _isBuffering;
+  String? get lastError => _lastError;
+  bool get isShuffle => _isShuffle;
+  LoopMode get loopMode => _loopMode;
 
   List<Playlist> get playlists =>
       _playlists.where((p) => p.name != 'History' && !p.isDeleted).toList();
 
-  List<Track> get recentTracks => _recentTracks;
+  List<Track> get recentTracks => List.unmodifiable(_recentTracks);
+  List<Track> get uploadedTracks => List.unmodifiable(_uploadedTracks);
+  List<String> get recentSearches => store.getRecentSearches();
+  bool get loadingUploads => _loadingUploads;
+  bool _backendOffline = false;
+  bool get backendOffline => _backendOffline;
 
+  Future<void> renamePlaylist(Playlist playlist, String newName) async {
+    final clean = newName.trim();
+    if (clean.isEmpty || playlist.name == 'Favorites') return;
+    playlist.name = clean;
+    await store.putPlaylist(playlist);
+    _playlists = store.getAllPlaylists();
+    notifyListeners();
+  }
+
+  Future<void> addRecentSearch(String query) async {
+    await store.addRecentSearch(query);
+    notifyListeners();
+  }
+
+  Future<void> removeRecentSearch(String query) async {
+    await store.removeRecentSearch(query);
+    notifyListeners();
+  }
+
+  Future<void> clearRecentSearches() async {
+    await store.clearRecentSearches();
+    notifyListeners();
+  }
+  Duration? get sleepRemaining => _sleepRemaining;
+  bool get sleepAtTrackEnd => _sleepAtTrackEnd;
+  bool get isSleepTimerActive => _sleepRemaining != null || _sleepAtTrackEnd;
+
+  List<SavedCollection> get savedArtists =>
+      store.getSavedCollections(SavedCollectionKind.artist);
+  List<SavedCollection> get savedAlbums =>
+      store.getSavedCollections(SavedCollectionKind.album);
   Duration get totalDuration => _totalDuration;
-
   Duration get currentPosition => _currentPosition;
-
   double get volume => _volume;
+  double get playbackRate => _playbackRate;
 
-  Stream<List<int>> get favoritesStream => _favoritesController.stream;
+  bool isArtistSaved(String name) {
+    final clean = name.trim();
+    if (clean.isEmpty) return false;
+    return store.isSavedCollection(SavedCollection.artistKey(clean));
+  }
 
+  bool isAlbumSaved({
+    String? identifier,
+    required String title,
+    required String artist,
+  }) {
+    final key = SavedCollection.albumKey(
+      identifier: identifier,
+      title: title,
+      artist: artist,
+    );
+    return store.isSavedCollection(key);
+  }
+
+  Future<bool> toggleSaveArtist({
+    required String name,
+    String coverUrl = '',
+    List<Track> tracks = const [],
+  }) async {
+    final clean = name.trim();
+    if (clean.isEmpty) return false;
+    final key = SavedCollection.artistKey(clean);
+    if (store.isSavedCollection(key)) {
+      await store.removeSavedCollection(key);
+      notifyListeners();
+      return false;
+    }
+    await store.putSavedCollection(
+      SavedCollection(
+        id: key,
+        kind: SavedCollectionKind.artist,
+        title: clean,
+        coverUrl: coverUrl,
+        sampleTracks: tracks,
+      ),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> toggleSaveAlbum({
+    required String title,
+    required String artist,
+    String coverUrl = '',
+    String? identifier,
+    List<Track> tracks = const [],
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) return false;
+    final key = SavedCollection.albumKey(
+      identifier: identifier,
+      title: cleanTitle,
+      artist: artist,
+    );
+    if (store.isSavedCollection(key)) {
+      await store.removeSavedCollection(key);
+      notifyListeners();
+      return false;
+    }
+    await store.putSavedCollection(
+      SavedCollection(
+        id: key,
+        kind: SavedCollectionKind.album,
+        title: cleanTitle,
+        subtitle: artist.trim(),
+        coverUrl: coverUrl,
+        identifier: identifier,
+        sampleTracks: tracks,
+      ),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> removeSavedCollection(String id) async {
+    await store.removeSavedCollection(id);
+    notifyListeners();
+  }
+
+  Future<void> setPlaybackRate(double rate) async {
+    final clamped = (rate.clamp(0.5, 2.0) * 20).round() / 20.0;
+    if ((_playbackRate - clamped).abs() < 0.001) return;
+    _playbackRate = clamped;
+    notifyListeners();
+    try {
+      final handler = _audioHandler as AudioPlayerHandler;
+      await handler.setPlaybackRate(clamped);
+    } catch (e) {
+      debugPrint('Failed to set playback rate: $e');
+    }
+  }
+
+  // --- Sleep Timer ---
+
+  void setSleepTimer(Duration? duration, {bool endOfTrack = false}) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _restorePreFadeVolume();
+
+    if (endOfTrack) {
+      _sleepRemaining = null;
+      _sleepAtTrackEnd = true;
+      notifyListeners();
+      return;
+    }
+
+    _sleepAtTrackEnd = false;
+    if (duration == null || duration <= Duration.zero) {
+      _sleepRemaining = null;
+      notifyListeners();
+      return;
+    }
+
+    _sleepRemaining = duration;
+    _preFadeVolume = _volume;
+    notifyListeners();
+
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      final rem = _sleepRemaining;
+      if (rem == null) {
+        timer.cancel();
+        return;
+      }
+      final next = rem - const Duration(seconds: 1);
+      if (next <= Duration.zero) {
+        timer.cancel();
+        _sleepTimer = null;
+        _sleepRemaining = null;
+        pause();
+        _restorePreFadeVolume();
+        notifyListeners();
+        return;
+      }
+      _sleepRemaining = next;
+      // Smooth 10-second fade-out before pausing
+      if (next.inSeconds <= 10 && _preFadeVolume != null) {
+        final factor = next.inSeconds / 10.0;
+        final handler = _audioHandler as AudioPlayerHandler;
+        handler.setVolume((_preFadeVolume! * factor).clamp(0.0, 1.0));
+      }
+      notifyListeners();
+    });
+  }
+
+  void _restorePreFadeVolume() {
+    final prev = _preFadeVolume;
+    _preFadeVolume = null;
+    if (prev != null) {
+      final handler = _audioHandler as AudioPlayerHandler;
+      handler.setVolume(prev);
+    }
+  }
+
+  // --- Quick Listening Controls ---
+
+  void skipBy(Duration delta) {
+    if (_totalDuration <= Duration.zero) return;
+    final nextMs = (_currentPosition.inMilliseconds + delta.inMilliseconds)
+        .clamp(0, _totalDuration.inMilliseconds);
+    seek(Duration(milliseconds: nextMs));
+  }
+
+  void toggleMute() {
+    if (_volume > 0.001) {
+      _lastNonZeroVolume = _volume;
+      setVolume(0.0);
+    } else {
+      setVolume(_lastNonZeroVolume > 0 ? _lastNonZeroVolume : 0.8);
+    }
+  }
+
+  // --- Queue Management ---
+
+  void moveQueueItem(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= _currentPlaylist.length) return;
+    if (newIndex > oldIndex) newIndex -= 1;
+    if (newIndex < 0 || newIndex >= _currentPlaylist.length) return;
+    if (oldIndex == newIndex) return;
+
+    final item = _currentPlaylist.removeAt(oldIndex);
+    _currentPlaylist.insert(newIndex, item);
+
+    if (_currentTrack != null) {
+      _currentIndex =
+          _currentPlaylist.indexWhere((t) => t.id == _currentTrack!.id);
+    }
+    notifyListeners();
+  }
+
+  void removeFromQueue(int index) {
+    if (index < 0 || index >= _currentPlaylist.length) return;
+    final removed = _currentPlaylist.removeAt(index);
+    if (_currentTrack?.id == removed.id) {
+      if (_currentPlaylist.isEmpty) {
+        _currentIndex = -1;
+        _audioHandler.stop();
+      } else {
+        _currentIndex = index.clamp(0, _currentPlaylist.length - 1);
+      }
+    } else if (_currentTrack != null) {
+      _currentIndex =
+          _currentPlaylist.indexWhere((t) => t.id == _currentTrack!.id);
+    }
+    notifyListeners();
+  }
+
+  void playNextInQueue(Track track) {
+    final existingIdx = _currentPlaylist.indexWhere((t) => t.id == track.id);
+    if (existingIdx != -1) {
+      _currentPlaylist.removeAt(existingIdx);
+      if (_currentTrack != null) {
+        _currentIndex =
+            _currentPlaylist.indexWhere((t) => t.id == _currentTrack!.id);
+      }
+    }
+    final insertAt = (_currentIndex + 1).clamp(0, _currentPlaylist.length);
+    _currentPlaylist.insert(insertAt, track);
+    notifyListeners();
+  }
+
+  /// Appends tracks not already queued to the end of the active queue.
+  /// Returns the number of newly added tracks.
+  int addTracksToQueue(List<Track> tracks) {
+    if (tracks.isEmpty) return 0;
+    final existing = _currentPlaylist.map((t) => t.id).toSet();
+    final toAdd = tracks.where((t) => existing.add(t.id)).toList();
+    if (toAdd.isEmpty) return 0;
+    _currentPlaylist.addAll(toAdd);
+    notifyListeners();
+    return toAdd.length;
+  }
+
+  void clearQueue() {
+    if (_currentTrack != null) {
+      _currentPlaylist = [_currentTrack!];
+      _currentIndex = 0;
+    } else {
+      _currentPlaylist.clear();
+      _currentIndex = -1;
+    }
+    notifyListeners();
+  }
+
+  // --- Playlist Reordering ---
+
+  Future<void> reorderPlaylistTracks(
+    Playlist playlist,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    if (oldIndex < 0 || oldIndex >= playlist.trackIds.length) return;
+    if (newIndex > oldIndex) newIndex -= 1;
+    if (newIndex < 0 || newIndex >= playlist.trackIds.length) return;
+    if (oldIndex == newIndex) return;
+
+    final ids = List<String>.from(playlist.trackIds);
+    final moved = ids.removeAt(oldIndex);
+    ids.insert(newIndex, moved);
+    playlist.trackIds = ids;
+    await store.putPlaylist(playlist);
+    _playlists = store.getAllPlaylists();
+    notifyListeners();
+  }
+
+  // --- User Uploads ---
+
+  String _inferLocalTitle(String filename) {
+    final dot = filename.lastIndexOf('.');
+    var stem = (dot > 0 ? filename.substring(0, dot) : filename)
+        .replaceAll('_', ' ')
+        .trim();
+    stem = stem.replaceAll(RegExp(r'\s+'), ' ');
+    if (stem.contains(' - ')) {
+      final parts = stem.split(' - ');
+      return parts.sublist(1).join(' - ').trim();
+    }
+    return stem.isNotEmpty ? stem : 'Untitled Track';
+  }
+
+  String _inferLocalArtist(String filename) {
+    final dot = filename.lastIndexOf('.');
+    final stem = (dot > 0 ? filename.substring(0, dot) : filename)
+        .replaceAll('_', ' ')
+        .trim();
+    if (stem.contains(' - ')) {
+      final artist = stem.split(' - ').first.trim();
+      if (artist.isNotEmpty) return artist;
+    }
+    return 'Local Files';
+  }
+
+  Future<void> loadUploadedTracks() async {
+    _loadingUploads = true;
+    notifyListeners();
+    try {
+      // Strictly local-first: uploaded audio never leaves the user's device.
+      _uploadedTracks = store.getCachedUploads();
+    } finally {
+      _loadingUploads = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Track> uploadLocalTrack({
+    required Uint8List bytes,
+    required String filename,
+    String? title,
+    String? artist,
+    Playlist? addToPlaylist,
+  }) async {
+    final id = 'local_upload:${store.nextId('aud')}';
+    final urlOrPath = await saveLocalAudioBytes(
+      id: id,
+      bytes: bytes,
+      filename: filename,
+    );
+    final track = Track(
+      id: id,
+      title: (title != null && title.trim().isNotEmpty)
+          ? title.trim()
+          : _inferLocalTitle(filename),
+      artist: (artist != null && artist.trim().isNotEmpty)
+          ? artist.trim()
+          : _inferLocalArtist(filename),
+      album: 'Local Files',
+      albumCover: '',
+      filename: filename,
+      streamUrl: kIsWeb ? urlOrPath : null,
+      localPath: kIsWeb ? 'idb:$id' : urlOrPath,
+    );
+    await store.putTrack(track);
+    _uploadedTracks = [
+      track,
+      ..._uploadedTracks.where((t) => t.id != track.id),
+    ];
+    await store.setCachedUploadIds(_uploadedTracks.map((t) => t.id).toList());
+    if (addToPlaylist != null) {
+      await addTrackToPlaylist(track, addToPlaylist);
+    }
+    notifyListeners();
+    return track;
+  }
+
+  Future<void> deleteUploadedTrack(Track track) async {
+    if (track.id.startsWith('local_upload:')) {
+      await deleteLocalAudio(track.id, fallbackPath: track.localPath);
+    } else {
+      await _apiService.deleteUploadedTrack(track.id);
+    }
+    _uploadedTracks.removeWhere((t) => t.id == track.id);
+    await store.setCachedUploadIds(_uploadedTracks.map((t) => t.id).toList());
+    _currentPlaylist.removeWhere((t) => t.id == track.id);
+    if (_currentTrack?.id == track.id) {
+      await _audioHandler.stop();
+      _currentTrack = null;
+      _currentIndex = -1;
+    }
+    notifyListeners();
+  }
+
+  Stream<List<String>> get favoritesStream => _favoritesController.stream;
   Stream<Duration> get positionStream =>
       (_audioHandler as AudioPlayerHandler).onPositionChanged;
-
   Stream<Duration> get durationStream =>
       (_audioHandler as AudioPlayerHandler).onDurationChanged;
 
-  Stream<Duration> get bufferedPositionStream => Stream.value(Duration.zero);
+  bool isDownloading(String trackId) => _downloadingIds.contains(trackId);
+  double? downloadProgress(String trackId) => _downloadProgress[trackId];
 
-  Stream<double> get volumeStream => Stream.value(_volume);
-
-  PlayerProvider({required this.isar, required AudioHandler audioHandler})
+  PlayerProvider({required this.store, required AudioHandler audioHandler})
       : _audioHandler = audioHandler {
     _init();
   }
 
   void _init() {
-    _loadPlaylists();
+    _loadLocalPlaylists();
+    _uploadedTracks = store.getCachedUploads();
 
-    Connectivity()
-        .onConnectivityChanged
-        .listen((List<ConnectivityResult> results) {
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
       if (results.contains(ConnectivityResult.none)) {
+        if (!_backendOffline) {
+          _backendOffline = true;
+          notifyListeners();
+        }
         return;
       }
-      print("Internet restored! Auto-syncing...");
-      syncWithServer();
+      if (_isAuthenticated) {
+        syncWithServer();
+        loadUploadedTracks();
+      }
     });
 
     final handler = _audioHandler as AudioPlayerHandler;
-    handler.onNextCallback = playNext;
+    handler.onNextCallback = () => _handleTrackEnded();
     handler.onPreviousCallback = playPrevious;
 
-    handler.onPlayerStateChanged.listen((state) {
-      final isPlaying = state == PlayerState.playing;
-      if (_isPlaying != isPlaying) {
-        _isPlaying = isPlaying;
+    registerMediaSessionHandlers(
+      onPlay: () => resume(),
+      onPause: () => pause(),
+      onPrevious: () => playPrevious(),
+      onNext: () => playNext(),
+      onSeekTo: (pos) => seek(pos),
+    );
+
+    _stateSub = handler.onPlayerStateChanged.listen((state) {
+      final playing = state == PlayerState.playing;
+      updateMediaSessionPlaybackState(playing: playing);
+      if (_isPlaying != playing) {
+        _isPlaying = playing;
         notifyListeners();
       }
     });
 
-    handler.onDurationChanged.listen((d) {
+    _durationSub = handler.onDurationChanged.listen((d) {
       _totalDuration = d;
       notifyListeners();
     });
 
-    handler.onPositionChanged.listen((p) {
+    _positionSub = handler.onPositionChanged.listen((p) {
       _currentPosition = p;
+      final now = DateTime.now();
+      if (now.difference(_lastMediaSessionSync).inMilliseconds >= 900) {
+        _lastMediaSessionSync = now;
+        updateMediaSessionPosition(
+          position: p,
+          duration: _totalDuration,
+          playbackRate: _playbackRate,
+        );
+      }
+      if (_isPlaying) {
+        final sec = p.inSeconds;
+        if (_lastListeningTickSec >= 0 && sec > _lastListeningTickSec) {
+          final delta = sec - _lastListeningTickSec;
+          if (delta <= 5) {
+            _unsavedListeningSec += delta;
+            if (_unsavedListeningSec >= 15) {
+              final flush = _unsavedListeningSec;
+              _unsavedListeningSec = 0;
+              store.addListeningSeconds(flush);
+            }
+          }
+        }
+        _lastListeningTickSec = sec;
+      } else {
+        _lastListeningTickSec = -1;
+      }
     });
   }
 
-  void _updateFavoritesStream() {
-    try {
-      final fav = _playlists.firstWhere((p) => p.name == 'Favorites',
-          orElse: () => Playlist(
-              id: -1, name: 'Favorites', coverImage: '', trackIds: []));
-      _favoritesController.add(fav.trackIds);
-    } catch (_) {
-      _favoritesController.add([]);
+  void setAuthenticated(bool authenticated) {
+    final changed = _isAuthenticated != authenticated;
+    _isAuthenticated = authenticated;
+    if (authenticated && changed) {
+      syncWithServer();
     }
   }
 
+  void clearError() {
+    _lastError = null;
+    notifyListeners();
+  }
+
+  void toggleShuffle() {
+    _isShuffle = !_isShuffle;
+    notifyListeners();
+  }
+
+  void cycleLoopMode() {
+    switch (_loopMode) {
+      case LoopMode.off:
+        _loopMode = LoopMode.all;
+      case LoopMode.all:
+        _loopMode = LoopMode.one;
+      case LoopMode.one:
+        _loopMode = LoopMode.off;
+    }
+    notifyListeners();
+  }
+
+  void _updateFavoritesStream() {
+    final fav = _findPlaylist('Favorites');
+    _favoritesController.add(fav?.trackIds ?? const []);
+  }
+
+  Playlist? _findPlaylist(String name) {
+    for (final p in _playlists) {
+      if (p.name == name && !p.isDeleted) return p;
+    }
+    return null;
+  }
+
   Future<void> play(Track track, {List<Track>? playlist}) async {
+    _lastError = null;
+
     if (playlist != null) {
-      _currentPlaylist = playlist;
+      _currentPlaylist = List<Track>.from(playlist);
     } else if (_currentPlaylist.isEmpty ||
         !_currentPlaylist.any((t) => t.id == track.id)) {
       _currentPlaylist = [track];
@@ -125,7 +630,7 @@ class PlayerProvider with ChangeNotifier {
 
     _currentIndex = _currentPlaylist.indexWhere((t) => t.id == track.id);
 
-    if (_currentTrack?.id == track.id) {
+    if (_currentTrack?.id == track.id && !track.isExpandableItem) {
       if (_isPlaying) {
         await _audioHandler.pause();
       } else {
@@ -134,51 +639,174 @@ class PlayerProvider with ChangeNotifier {
       return;
     }
 
+    _isBuffering = true;
+    _currentTrack = track;
+    notifyListeners();
+
     try {
       final handler = _audioHandler as AudioPlayerHandler;
 
-      final mediaItem = MediaItem(
-        id: track.id.toString(),
-        album: track.artist,
-        title: track.title,
-        artist: track.artist,
-        artUri: Uri.parse(track.albumCover),
-        duration: null,
+      Track playableTrack = track;
+      String? streamUrl = track.streamUrl;
+
+      // If user tapped an Internet Archive album/item directly, resolve its first MP3 track.
+      if (track.isExpandableItem && track.identifier != null) {
+        final itemTracks = await _apiService.getItemTracks(track.identifier!);
+        if (itemTracks.isEmpty) {
+          throw Exception('No playable MP3 files found in this item');
+        }
+        playableTrack = itemTracks.first;
+        streamUrl = playableTrack.streamUrl;
+        _currentPlaylist = itemTracks;
+        _currentIndex = 0;
+        _currentTrack = playableTrack;
+      }
+
+      Uri? artUri;
+      final resolvedCover = ApiService.resolveCoverUrl(playableTrack.albumCover);
+      if (resolvedCover.isNotEmpty) {
+        final parsed = Uri.tryParse(resolvedCover);
+        if (parsed != null &&
+            (parsed.scheme == 'http' || parsed.scheme == 'https')) {
+          artUri = parsed;
+        }
+      }
+
+      await handler.updateMediaItem(
+        MediaItem(
+          id: playableTrack.id,
+          album: playableTrack.album.isNotEmpty
+              ? playableTrack.album
+              : playableTrack.artist,
+          title: playableTrack.title,
+          artist: playableTrack.artist,
+          artUri: artUri,
+          duration: playableTrack.duration > 0
+              ? Duration(seconds: playableTrack.duration)
+              : null,
+        ),
       );
-      await handler.updateMediaItem(mediaItem);
 
-      await _addToRecent(track);
+      final stored = store.getTrack(playableTrack.id);
+      if (stored?.localPath != null && playableTrack.localPath == null) {
+        playableTrack.localPath = stored!.localPath;
+      }
 
-      _currentTrack = track;
-      notifyListeners();
+      await _addToRecent(playableTrack);
+      await store.recordPlay(playableTrack);
 
-      if (track.localPath != null && await File(track.localPath!).exists()) {
-        await handler.setSourceDeviceFile(track.localPath!);
+      updateMediaSessionMetadata(
+        title: playableTrack.title,
+        artist: playableTrack.artist,
+        album: playableTrack.album,
+        artworkUrl: resolvedCover,
+      );
+
+      final cf = store.crossfadeSeconds;
+      final useFade = cf > 0 && _isPlaying;
+      if (useFade) {
+        final fadeOut = Duration(milliseconds: (cf * 450).clamp(150, 2200));
+        await _rampVolume(handler, _volume, 0.0, fadeOut);
+      }
+
+      if (playableTrack.id.startsWith('local_upload:')) {
+        final localUrl = await resolveLocalAudioUrl(
+          playableTrack.id,
+          fallbackPath: playableTrack.localPath,
+        );
+        if (localUrl == null || localUrl.isEmpty) {
+          throw Exception('Local audio file not found on this device');
+        }
+        if (kIsWeb) {
+          await handler.setSourceUrl(localUrl);
+        } else {
+          await handler.setSourceDeviceFile(localUrl);
+        }
+      } else if (!kIsWeb &&
+          playableTrack.localPath != null &&
+          await localFileExists(playableTrack.localPath!)) {
+        await handler.setSourceDeviceFile(playableTrack.localPath!);
       } else {
-        final streamUrl = await _apiService.getStreamUrl(track.id);
-        await handler.setSourceUrl(streamUrl);
+        final rawUrl = (streamUrl != null && streamUrl.isNotEmpty)
+            ? streamUrl
+            : await _apiService.getStreamUrl(playableTrack.id);
+        final url = ApiService.resolveStreamUrl(rawUrl);
+        if (url.isEmpty) {
+          throw Exception('No stream URL returned for this track');
+        }
+        await handler.setSourceUrl(url);
       }
 
       await _audioHandler.play();
-      await handler.setVolume(_volume);
-    } catch (e) {
-      print('Error playing track: $e');
+      if (useFade) {
+        final fadeIn = Duration(milliseconds: (cf * 550).clamp(200, 2600));
+        unawaited(_rampVolume(handler, 0.0, _volume, fadeIn));
+      } else {
+        await handler.setVolume(_volume);
+      }
+      if ((_playbackRate - 1.0).abs() > 0.001) {
+        await handler.setPlaybackRate(_playbackRate);
+      }
+    } on SessionExpiredException {
       _isPlaying = false;
+      rethrow;
+    } catch (e) {
+      debugPrint('Error playing track: $e');
+      _lastError = e.toString().replaceFirst('Exception: ', '');
+      _isPlaying = false;
+    } finally {
+      _isBuffering = false;
       notifyListeners();
     }
   }
 
-  void playNext() {
-    if (_currentPlaylist.isNotEmpty &&
-        _currentIndex < _currentPlaylist.length - 1) {
+  void _handleTrackEnded() {
+    if (_sleepAtTrackEnd) {
+      _sleepAtTrackEnd = false;
+      _audioHandler.pause();
+      notifyListeners();
+      return;
+    }
+    if (_loopMode == LoopMode.one && _currentTrack != null) {
+      _audioHandler.seek(Duration.zero);
+      _audioHandler.play();
+      return;
+    }
+    playNext(fromComplete: true);
+  }
+
+  void playNext({bool fromComplete = false}) {
+    if (_currentPlaylist.isEmpty) {
+      _audioHandler.stop();
+      return;
+    }
+
+    if (_isShuffle && _currentPlaylist.length > 1) {
+      int nextIndex;
+      do {
+        nextIndex = _rng.nextInt(_currentPlaylist.length);
+      } while (nextIndex == _currentIndex);
+      _currentIndex = nextIndex;
+      play(_currentPlaylist[_currentIndex], playlist: _currentPlaylist);
+      return;
+    }
+
+    if (_currentIndex < _currentPlaylist.length - 1) {
       _currentIndex++;
       play(_currentPlaylist[_currentIndex], playlist: _currentPlaylist);
+    } else if (_loopMode == LoopMode.all || !fromComplete) {
+      if (_loopMode == LoopMode.all) {
+        _currentIndex = 0;
+        play(_currentPlaylist[0], playlist: _currentPlaylist);
+      } else {
+        _audioHandler.stop();
+      }
     } else {
       _audioHandler.stop();
     }
   }
 
-  void playPrevious() async {
+  Future<void> playPrevious() async {
     final position =
         await (_audioHandler as AudioPlayerHandler).getCurrentPosition();
 
@@ -189,110 +817,93 @@ class PlayerProvider with ChangeNotifier {
 
     if (_currentPlaylist.isNotEmpty && _currentIndex > 0) {
       _currentIndex--;
-      play(_currentPlaylist[_currentIndex], playlist: _currentPlaylist);
+      await play(_currentPlaylist[_currentIndex], playlist: _currentPlaylist);
     } else {
       await _audioHandler.seek(Duration.zero);
     }
   }
 
   void pause() => _audioHandler.pause();
-
   void resume() => _audioHandler.play();
-
   void seek(Duration position) => _audioHandler.seek(position);
 
   void setVolume(double v) {
-    _volume = v;
-    (_audioHandler as AudioPlayerHandler).setVolume(v);
+    _volume = v.clamp(0.0, 1.0);
+    (_audioHandler as AudioPlayerHandler).setVolume(_volume);
     notifyListeners();
   }
 
-  Future<void> _loadPlaylists() async {
-    await _fetchLocalPlaylists();
-    syncWithServer();
-  }
+  Future<void> _loadLocalPlaylists() async {
+    _playlists = store.getAllPlaylists();
 
-  Future<void> _fetchLocalPlaylists() async {
-    _playlists = await isar.playlists.where().findAll();
-
-    // Создаем системные плейлисты, если их нет
-    if (!_playlists.any((p) => p.name == 'History')) {
-      final history = Playlist(name: 'History', trackIds: [], coverImage: '');
-      await isar.writeTxn(() async => await isar.playlists.put(history));
-      _playlists = await isar.playlists.where().findAll();
+    if (store.findPlaylistByName('History') == null) {
+      final history = Playlist(
+        id: 'sys_history',
+        name: 'History',
+        coverImage: '',
+        trackIds: [],
+      );
+      await store.putPlaylist(history);
     }
 
-    if (!_playlists.any((p) => p.name == 'Favorites' && !p.isDeleted)) {
-      final deletedFav =
-          await isar.playlists.filter().nameEqualTo('Favorites').findFirst();
-
-      if (deletedFav != null) {
-        deletedFav.isDeleted = false;
-        await isar.writeTxn(() async => await isar.playlists.put(deletedFav));
-      } else {
-        final favorites =
-            Playlist(name: 'Favorites', trackIds: [], coverImage: '');
-        await isar.writeTxn(() async => await isar.playlists.put(favorites));
-      }
-      _playlists = await isar.playlists.where().findAll();
+    final existingFav = store.findPlaylistByName('Favorites');
+    if (existingFav == null) {
+      final favorites = Playlist(
+        id: 'sys_favorites',
+        name: 'Favorites',
+        coverImage: '',
+        trackIds: [],
+      );
+      await store.putPlaylist(favorites);
+    } else if (existingFav.isDeleted) {
+      existingFav.isDeleted = false;
+      await store.putPlaylist(existingFav);
     }
 
-    // --- ИСПРАВЛЕНИЕ 1: Загружаем историю из БД в память ---
-    // Это восстанавливает отображение истории после перезапуска
-    final historyPlaylist = _playlists.firstWhere((p) => p.name == 'History');
-    if (historyPlaylist.trackIds.isNotEmpty) {
-      // Получаем треки по ID. getAll может вернуть null, если трек удален, поэтому фильтруем
-      final tracks = await isar.tracks.getAll(historyPlaylist.trackIds);
-      _recentTracks.clear();
-      _recentTracks.addAll(tracks.whereType<Track>().toList());
-    } else {
-      _recentTracks.clear();
-    }
-    // --------------------------------------------------------
+    _playlists = store.getAllPlaylists();
+
+    final historyPlaylist = store.findPlaylistByName('History');
+    _recentTracks
+      ..clear()
+      ..addAll(store.getTracksByIds(historyPlaylist?.trackIds ?? const []));
 
     _updateFavoritesStream();
     notifyListeners();
   }
 
   Future<void> syncWithServer() async {
-    if (_isSyncing) return;
+    if (_isSyncing || !_isAuthenticated) return;
     _isSyncing = true;
 
     try {
-      // А. ОТПРАВКА УДАЛЕНИЙ
+      // A. Push pending deletions
       final pendingDeletes =
-          await isar.playlists.filter().isDeletedEqualTo(true).findAll();
-      for (var p in pendingDeletes) {
+          store.getAllPlaylists().where((p) => p.isDeleted).toList();
+      for (final p in pendingDeletes) {
         if (p.remoteId != null) {
           try {
             await _apiService.deletePlaylist(p.remoteId!);
-            await isar.writeTxn(() async => await isar.playlists.delete(p.id));
+            await store.deletePlaylist(p.id);
           } catch (_) {}
         } else {
-          await isar.writeTxn(() async => await isar.playlists.delete(p.id));
+          await store.deletePlaylist(p.id);
         }
       }
 
-      // Б. ОТПРАВКА НОВЫХ
-      final unsynced = await isar.playlists
-          .filter()
-          .remoteIdIsNull()
-          .and()
-          .isDeletedEqualTo(false)
-          .findAll();
+      // B. Push unsynced new playlists
+      final unsynced = store
+          .getAllPlaylists()
+          .where((p) => p.remoteId == null && !p.isDeleted && p.name != 'History')
+          .toList();
 
-      for (var p in unsynced) {
-        if (p.name == 'History') continue;
-
+      for (final p in unsynced) {
         try {
           final newRemoteId = await _apiService.createPlaylist(p.name);
-          await isar.writeTxn(() async {
-            p.remoteId = newRemoteId;
-            await isar.playlists.put(p);
-          });
+          p.remoteId = newRemoteId;
+          await store.putPlaylist(p);
 
-          for (var trackId in p.trackIds) {
-            final track = await isar.tracks.get(trackId);
+          for (final trackId in p.trackIds) {
+            final track = store.getTrack(trackId);
             if (track != null) {
               try {
                 await _apiService.addTrackToPlaylist(newRemoteId, track);
@@ -300,149 +911,127 @@ class PlayerProvider with ChangeNotifier {
             }
           }
         } catch (e) {
-          print('Sync push error: $e');
+          debugPrint('Sync push error: $e');
         }
       }
 
-      // В. ПОЛУЧЕНИЕ С СЕРВЕРА
+      // C. Pull server state
       final serverData = await _apiService.fetchPlaylistsRaw();
+      final serverIds = <int>{};
 
-      await isar.writeTxn(() async {
-        final serverIds = <int>[];
+      for (final data in serverData) {
+        final sId = (data['id'] as num).toInt();
+        serverIds.add(sId);
 
-        for (final data in serverData) {
-          final sId = data['id'] as int;
-          serverIds.add(sId);
-
-          final List<int> trackIds = [];
-          if (data['tracks'] != null) {
-            for (final tJson in data['tracks']) {
-              final newTrack = Track.fromJson(tJson);
-
-              // --- ИСПРАВЛЕНИЕ 2: Сохраняем скачанный файл ---
-              // Перед перезаписью трека проверяем, есть ли он уже в БД
-              // и если есть путь к файлу, переносим его в новый объект.
-              final existingTrack = await isar.tracks.get(newTrack.id);
-              if (existingTrack != null && existingTrack.localPath != null) {
-                newTrack.localPath = existingTrack.localPath;
-              }
-              // ------------------------------------------------
-
-              await isar.tracks.put(newTrack);
-              trackIds.add(newTrack.id);
-            }
-          }
-
-          var existing =
-              await isar.playlists.filter().remoteIdEqualTo(sId).findFirst();
-
-          if (existing == null) {
-            existing = await isar.playlists
-                .filter()
-                .nameEqualTo(data['name'])
-                .and()
-                .remoteIdIsNull()
-                .findFirst();
-
-            if (existing != null) existing.remoteId = sId;
-          }
-
-          if (existing != null) {
-            if (existing.isDeleted) continue;
-
-            existing.name = data['name'];
-            existing.coverImage = data['cover_image'] ?? '';
-            existing.trackIds = trackIds;
-            await isar.playlists.put(existing);
-          } else {
-            final newPl = Playlist(
-              remoteId: sId,
-              name: data['name'],
-              coverImage: data['cover_image'] ?? '',
-              trackIds: trackIds,
-            );
-            await isar.playlists.put(newPl);
-          }
+        final trackIds = <String>[];
+        final tracksRaw = data['tracks'] as List<dynamic>? ?? [];
+        for (final tJson in tracksRaw) {
+          final newTrack =
+              Track.fromJson(Map<String, dynamic>.from(tJson as Map));
+          await store.putTrack(newTrack, save: false);
+          trackIds.add(newTrack.id);
         }
 
-        await isar.playlists
-            .filter()
-            .remoteIdIsNotNull()
-            .and()
-            .not()
-            .anyOf(serverIds, (q, id) => q.remoteIdEqualTo(id))
-            .deleteAll();
-      });
+        Playlist? existing = store.findPlaylistByRemoteId(sId);
+        existing ??= store.findPlaylistByName(data['name'] as String? ?? '');
+        if (existing != null && existing.isDeleted) continue;
+
+        if (existing != null) {
+          existing.remoteId = sId;
+          existing.name = data['name'] as String? ?? existing.name;
+          existing.coverImage = data['cover_image'] as String? ?? '';
+          existing.trackIds = trackIds;
+          await store.putPlaylist(existing, save: false);
+        } else {
+          final newPl = Playlist(
+            id: store.nextId('pl'),
+            remoteId: sId,
+            name: data['name'] as String? ?? 'Playlist',
+            coverImage: data['cover_image'] as String? ?? '',
+            trackIds: trackIds,
+          );
+          await store.putPlaylist(newPl, save: false);
+        }
+      }
+
+      // Remove synced playlists deleted on server
+      final toRemove = store
+          .getAllPlaylists()
+          .where((p) => p.remoteId != null && !serverIds.contains(p.remoteId))
+          .toList();
+      for (final p in toRemove) {
+        await store.deletePlaylist(p.id, save: false);
+      }
+
+      await store.flush();
+    } on SessionExpiredException {
+      debugPrint('Sync stopped: session expired');
     } catch (e) {
-      print("Sync failed: $e");
+      debugPrint('Sync failed: $e');
     } finally {
-      // Обновляем UI локальными данными (теперь включая Историю)
-      await _fetchLocalPlaylists();
+      await _loadLocalPlaylists();
       _isSyncing = false;
     }
   }
 
-  // ... (Остальной код без изменений) ...
   Future<void> createPlaylist(String name) async {
-    if (name == 'Favorites' || name == 'History') return;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed == 'Favorites' || trimmed == 'History') {
+      return;
+    }
 
     final newPlaylist = Playlist(
-      name: name,
+      id: store.nextId('pl'),
+      name: trimmed,
       coverImage: '',
       trackIds: [],
-      remoteId: null,
     );
-    await isar.writeTxn(() async => await isar.playlists.put(newPlaylist));
-    await _fetchLocalPlaylists();
+    await store.putPlaylist(newPlaylist);
+    await _loadLocalPlaylists();
     syncWithServer();
   }
 
   Future<void> deletePlaylist(Playlist playlist) async {
-    if (playlist.name == 'History') return;
-
+    if (playlist.name == 'History' || playlist.name == 'Favorites') return;
     playlist.isDeleted = true;
-    await isar.writeTxn(() async => await isar.playlists.put(playlist));
+    await store.putPlaylist(playlist);
+    _playlists = store.getAllPlaylists();
     notifyListeners();
     syncWithServer();
   }
 
   Future<void> addTrackToPlaylist(Track track, Playlist playlist) async {
-    await isar.writeTxn(() async {
-      await isar.tracks.put(track);
-      final p = await isar.playlists.get(playlist.id);
-      if (p != null) {
-        final ids = List<int>.from(p.trackIds);
-        if (!ids.contains(track.id)) {
-          ids.add(track.id);
-          p.trackIds = ids;
-          await isar.playlists.put(p);
-        }
+    await store.putTrack(track, save: false);
+    final p = store.getPlaylist(playlist.id);
+    if (p != null && !p.trackIds.contains(track.id)) {
+      p.trackIds = [...p.trackIds, track.id];
+      if (p.coverImage.isEmpty && track.albumCover.isNotEmpty) {
+        p.coverImage = track.albumCover;
       }
-    });
-    await _fetchLocalPlaylists();
+      await store.putPlaylist(p);
+    } else {
+      await store.flush();
+    }
+    await _loadLocalPlaylists();
 
-    if (playlist.remoteId != null) {
+    if (playlist.remoteId != null && _isAuthenticated) {
       try {
         await _apiService.addTrackToPlaylist(playlist.remoteId!, track);
       } catch (e) {
-        print('Offline add: Sync later');
+        debugPrint('Offline add: sync later ($e)');
       }
     }
   }
 
   Future<void> removeTrackFromPlaylist(Track track, Playlist playlist) async {
-    await isar.writeTxn(() async {
-      final p = await isar.playlists.get(playlist.id);
-      if (p != null) {
-        final ids = List<int>.from(p.trackIds);
-        ids.remove(track.id);
-        p.trackIds = ids;
-        await isar.playlists.put(p);
-      }
-    });
-    await _fetchLocalPlaylists();
+    final p = store.getPlaylist(playlist.id);
+    if (p != null) {
+      p.trackIds = p.trackIds.where((id) => id != track.id).toList();
+      await store.putPlaylist(p);
+    }
+    await _loadLocalPlaylists();
 
-    if (playlist.remoteId != null) {
+    if (playlist.remoteId != null && _isAuthenticated) {
       try {
         await _apiService.removeTrackFromPlaylist(playlist.remoteId!, track.id);
       } catch (_) {}
@@ -450,9 +1039,9 @@ class PlayerProvider with ChangeNotifier {
   }
 
   Future<void> toggleFavorite(Track track) async {
-    await isar.writeTxn(() async => await isar.tracks.put(track));
-
-    final fav = _playlists.firstWhere((p) => p.name == 'Favorites');
+    await store.putTrack(track);
+    final fav = _findPlaylist('Favorites');
+    if (fav == null) return;
 
     if (fav.trackIds.contains(track.id)) {
       await removeTrackFromPlaylist(track, fav);
@@ -461,179 +1050,569 @@ class PlayerProvider with ChangeNotifier {
     }
   }
 
-  Future<bool> isFavorite(Track track) async {
-    try {
-      final fav = _playlists.firstWhere((p) => p.name == 'Favorites');
-      return fav.trackIds.contains(track.id);
-    } catch (_) {
-      return false;
-    }
+  bool isFavorite(Track track) {
+    final fav = _findPlaylist('Favorites');
+    return fav?.trackIds.contains(track.id) ?? false;
   }
 
-  Future<List<Track>> getTracksForPlaylist(Playlist playlist) async {
-    final fresh = await isar.playlists.get(playlist.id);
+  List<Track> getTracksForPlaylist(Playlist playlist) {
+    final fresh = store.getPlaylist(playlist.id);
     if (fresh == null) return [];
-    final tracks = await isar.tracks.getAll(fresh.trackIds);
-    return tracks.whereType<Track>().toList();
+    return store.getTracksByIds(fresh.trackIds);
   }
+
+  List<SavedCollection> getSavedAlbumsForArtist(String artistName) {
+    final needle = artistName.trim().toLowerCase();
+    if (needle.isEmpty) return const [];
+    return savedAlbums.where((album) {
+      final sub = album.subtitle.trim().toLowerCase();
+      return sub.isNotEmpty && (sub == needle || sub.contains(needle));
+    }).toList();
+  }
+
+  /// Collects every genuinely saved track matching [artistName] across:
+  /// Favorites, all user playlists, saved albums, saved artist snapshot,
+  /// uploaded tracks, and downloaded tracks (deduplicated by track ID).
+  List<Track> getSavedTracksForArtist(
+    String artistName, {
+    List<Track> extra = const [],
+  }) {
+    final needle = artistName.trim().toLowerCase();
+    if (needle.isEmpty) return const [];
+    bool matches(Track t) {
+      final a = t.artist.trim().toLowerCase();
+      return a.isNotEmpty && (a == needle || a.contains(needle));
+    }
+
+    final seen = <String>{};
+    final result = <Track>[];
+    void addIfMatch(Track t) {
+      if (t.id.isEmpty) return;
+      if (matches(t) && seen.add(t.id)) {
+        result.add(t);
+      }
+    }
+
+    // 1. Favorites first (highest priority)
+    final fav = _findPlaylist('Favorites');
+    if (fav != null) {
+      for (final t in store.getTracksByIds(fav.trackIds)) {
+        addIfMatch(t);
+      }
+    }
+    // 2. All other user playlists (excluding ephemeral History)
+    for (final pl in playlists) {
+      if (pl.name == 'Favorites' || pl.name == 'History') continue;
+      for (final t in store.getTracksByIds(pl.trackIds)) {
+        addIfMatch(t);
+      }
+    }
+    // 3. Downloaded tracks & uploaded tracks
+    for (final t in store.getDownloadedTracks()) {
+      addIfMatch(t);
+    }
+    for (final t in _uploadedTracks) {
+      addIfMatch(t);
+    }
+    // 4. Saved albums' cached tracks
+    for (final album in getSavedAlbumsForArtist(artistName)) {
+      for (final t in album.sampleTracks) {
+        addIfMatch(t);
+      }
+    }
+    // 5. Saved artist entry snapshot & caller fallback tracks
+    final savedArtist = store.getSavedCollections(SavedCollectionKind.artist).where(
+          (a) => a.title.trim().toLowerCase() == needle,
+        );
+    for (final a in savedArtist) {
+      for (final t in a.sampleTracks) {
+        addIfMatch(t);
+      }
+    }
+    for (final t in extra) {
+      addIfMatch(t);
+    }
+    return result;
+  }
+
+  List<Track> getDownloadedTracks() => store.getDownloadedTracks();
 
   Future<void> _addToRecent(Track track) async {
     _recentTracks.removeWhere((t) => t.id == track.id);
     _recentTracks.insert(0, track);
-    if (_recentTracks.length > 15) _recentTracks.removeLast();
-
-    notifyListeners();
+    if (_recentTracks.length > 20) _recentTracks.removeLast();
 
     try {
-      await isar.writeTxn(() async => await isar.tracks.put(track));
-
-      final historyPlaylist = _playlists.firstWhere((p) => p.name == 'History',
-          orElse: () => Playlist(
-              id: Isar.autoIncrement,
-              name: 'History',
-              trackIds: [],
-              coverImage: ''));
-
-      final newIds = _recentTracks.map((t) => t.id).toList();
-
-      final updated = Playlist(
-        id: historyPlaylist.id,
-        name: historyPlaylist.name,
-        coverImage: historyPlaylist.coverImage,
-        trackIds: newIds,
-      );
-
-      await isar.writeTxn(() async => await isar.playlists.put(updated));
-
-      final index = _playlists.indexWhere((p) => p.name == 'History');
-      if (index != -1) {
-        _playlists[index] = updated;
-      } else {
-        _playlists.add(updated);
-      }
+      await store.putTrack(track, save: false);
+      final history = store.findPlaylistByName('History') ??
+          Playlist(
+            id: 'sys_history',
+            name: 'History',
+            coverImage: '',
+            trackIds: [],
+          );
+      history.trackIds = _recentTracks.map((t) => t.id).toList();
+      await store.putPlaylist(history);
+      _playlists = store.getAllPlaylists();
     } catch (e) {
-      print("Error saving history: $e");
+      debugPrint('Error saving history: $e');
+    }
+    notifyListeners();
+  }
+
+  Future<Playlist?> duplicatePlaylist(Playlist source) async {
+    final fresh = store.getPlaylist(source.id) ?? source;
+    final existingNames = _playlists.map((p) => p.name.toLowerCase()).toSet();
+    var candidate = '${fresh.name} (Copy)';
+    var n = 2;
+    while (existingNames.contains(candidate.toLowerCase())) {
+      candidate = '${fresh.name} (Copy $n)';
+      n++;
+    }
+    final copy = Playlist(
+      id: store.nextId('pl'),
+      name: candidate,
+      coverImage: fresh.coverImage,
+      trackIds: List<String>.from(fresh.trackIds),
+    );
+    await store.putPlaylist(copy);
+    await _loadLocalPlaylists();
+    syncWithServer();
+    return copy;
+  }
+
+  Future<void> insertTrackInPlaylist(
+    Track track,
+    Playlist playlist,
+    int index,
+  ) async {
+    await store.putTrack(track, save: false);
+    final p = store.getPlaylist(playlist.id);
+    if (p != null && !p.trackIds.contains(track.id)) {
+      final list = List<String>.from(p.trackIds);
+      final clamped = index.clamp(0, list.length);
+      list.insert(clamped, track.id);
+      p.trackIds = list;
+      await store.putPlaylist(p);
+    } else {
+      await store.flush();
+    }
+    await _loadLocalPlaylists();
+
+    if (playlist.remoteId != null && _isAuthenticated) {
+      try {
+        await _apiService.addTrackToPlaylist(playlist.remoteId!, track);
+      } catch (e) {
+        debugPrint('Offline restore: sync later ($e)');
+      }
     }
   }
 
-  @override
-  void dispose() {
-    _favoritesController.close();
-    super.dispose();
+  Future<void> removeFromRecent(Track track) async {
+    _recentTracks.removeWhere((t) => t.id == track.id);
+    await _persistRecentHistory();
+    notifyListeners();
+  }
+
+  Future<void> restoreRecent(List<Track> tracks) async {
+    _recentTracks
+      ..clear()
+      ..addAll(tracks.take(20));
+    await _persistRecentHistory();
+    notifyListeners();
+  }
+
+  Future<void> _persistRecentHistory() async {
+    try {
+      final history = store.findPlaylistByName('History') ??
+          Playlist(
+            id: 'sys_history',
+            name: 'History',
+            coverImage: '',
+            trackIds: [],
+          );
+      history.trackIds = _recentTracks.map((t) => t.id).toList();
+      await store.putPlaylist(history);
+      _playlists = store.getAllPlaylists();
+    } catch (e) {
+      debugPrint('Error persisting history: $e');
+    }
   }
 
   Future<void> clearHistory() async {
-    final historyPlaylist =
-        await isar.playlists.filter().nameEqualTo('History').findFirst();
+    final history = store.findPlaylistByName('History');
+    if (history != null) {
+      history.trackIds = [];
+      await store.putPlaylist(history);
+    }
+    _recentTracks.clear();
+    notifyListeners();
+  }
 
-    if (historyPlaylist != null) {
-      await isar.writeTxn(() async {
-        historyPlaylist.trackIds = [];
-        await isar.playlists.put(historyPlaylist);
-      });
+  String _safeExtension(String url, String? filename) {
+    final source = (filename ?? Uri.tryParse(url)?.path ?? '').toLowerCase();
+    for (final ext in ['.mp3', '.flac', '.m4a', '.ogg', '.wav', '.opus']) {
+      if (source.endsWith(ext)) return ext;
+    }
+    return '.mp3';
+  }
 
-      _recentTracks.clear();
-      notifyListeners();
+  // --- Crossfade, Listening Stats, Export/Import & Upload Tag Editor ---
+
+  int get crossfadeSeconds => store.crossfadeSeconds;
+
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    await store.setCrossfadeSeconds(seconds);
+    notifyListeners();
+  }
+
+  int get totalPlays => store.totalPlays;
+  int get totalListeningSeconds =>
+      store.totalListeningSeconds + _unsavedListeningSec;
+
+  List<Track> get mostPlayedTracks {
+    final counts = store.getPlayCounts();
+    final entries = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final result = <Track>[];
+    for (final e in entries.take(25)) {
+      final t = store.getTrack(e.key);
+      if (t != null) result.add(t);
+    }
+    return result;
+  }
+
+  List<MapEntry<String, int>> get topArtists {
+    final counts = store.getPlayCounts();
+    final totals = <String, int>{};
+    counts.forEach((id, count) {
+      final t = store.getTrack(id);
+      final artist = t?.artist.trim() ?? '';
+      if (artist.isNotEmpty && artist.toLowerCase() != 'unknown') {
+        totals[artist] = (totals[artist] ?? 0) + count;
+      }
+    });
+    final sorted = totals.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return sorted.take(5).toList();
+  }
+
+  Playlist get mostPlayedPlaylist => Playlist(
+        id: 'smart_most_played',
+        name: 'Most Played',
+        coverImage: mostPlayedTracks.isNotEmpty
+            ? mostPlayedTracks.first.albumCover
+            : '',
+        trackIds: mostPlayedTracks.map((t) => t.id).toList(),
+      );
+
+  Future<void> _rampVolume(
+    AudioPlayerHandler handler,
+    double from,
+    double to,
+    Duration duration,
+  ) async {
+    const steps = 6;
+    if (duration.inMilliseconds <= 0) {
+      await handler.setVolume(to);
+      return;
+    }
+    final stepDelay = Duration(milliseconds: duration.inMilliseconds ~/ steps);
+    for (var i = 1; i <= steps; i++) {
+      final v = from + (to - from) * (i / steps);
+      await handler.setVolume(v.clamp(0.0, 1.0));
+      if (i < steps) await Future<void>.delayed(stepDelay);
     }
   }
 
-  Future<void> downloadTrack(Track track) async {
-    if (track.localPath != null && await File(track.localPath!).exists())
-      return;
+  Future<Track> updateUploadedTrackMetadata({
+    required Track track,
+    required String title,
+    required String artist,
+    required String album,
+  }) async {
+    final cleanTitle = title.trim().isNotEmpty ? title.trim() : track.title;
+    final cleanArtist = artist.trim().isNotEmpty ? artist.trim() : track.artist;
+    final cleanAlbum = album.trim().isNotEmpty ? album.trim() : track.album;
+
+    Track updated = Track(
+      id: track.id,
+      title: cleanTitle,
+      artist: cleanArtist,
+      album: cleanAlbum,
+      albumCover: track.albumCover,
+      duration: track.duration,
+      streamUrl: track.streamUrl,
+      identifier: track.identifier,
+      filename: track.filename,
+      localPath: track.localPath,
+      downloads: track.downloads,
+      releaseDate: track.releaseDate,
+      genre: track.genre,
+    );
+    if (!track.id.startsWith('local_upload:')) {
+      try {
+        updated = await _apiService.updateUploadedTrack(
+          trackId: track.id,
+          title: cleanTitle,
+          artist: cleanArtist,
+          album: cleanAlbum,
+        );
+      } catch (e) {
+        debugPrint('Offline metadata update saved locally: $e');
+      }
+    }
+    await store.putTrack(updated);
+    final idx = _uploadedTracks.indexWhere((t) => t.id == track.id);
+    if (idx != -1) {
+      _uploadedTracks[idx] = updated;
+    }
+    if (_currentTrack?.id == track.id) {
+      _currentTrack = updated;
+    }
+    notifyListeners();
+    return updated;
+  }
+
+  String exportPlaylistJson(Playlist playlist) {
+    final tracks = getTracksForPlaylist(playlist);
+    return const JsonEncoder.withIndent('  ').convert({
+      'format': 'oasis-playlist-v1',
+      'exportedAt': DateTime.now().toUtc().toIso8601String(),
+      'playlists': [
+        {
+          'name': playlist.name,
+          'coverImage': playlist.coverImage,
+          'tracks': tracks.map((t) => t.toJson()).toList(),
+        },
+      ],
+    });
+  }
+
+  String exportAllPlaylistsJson() {
+    return const JsonEncoder.withIndent('  ').convert({
+      'format': 'oasis-playlist-v1',
+      'exportedAt': DateTime.now().toUtc().toIso8601String(),
+      'playlists': playlists.map((pl) {
+        final tracks = getTracksForPlaylist(pl);
+        return {
+          'name': pl.name,
+          'coverImage': pl.coverImage,
+          'tracks': tracks.map((t) => t.toJson()).toList(),
+        };
+      }).toList(),
+    });
+  }
+
+  Future<int> importPlaylistsFromJson(String rawJson) async {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid playlist file format');
+    }
+    final rawList = decoded['playlists'] as List<dynamic>? ??
+        (decoded.containsKey('tracks') ? [decoded] : const []);
+    var importedCount = 0;
+    for (final entry in rawList) {
+      if (entry is! Map) continue;
+      final map = Map<String, dynamic>.from(entry);
+      final name = (map['name']?.toString().trim() ?? '');
+      if (name.isEmpty) continue;
+      final rawTracks = map['tracks'] as List<dynamic>? ?? const [];
+      final trackIds = <String>[];
+      for (final rawT in rawTracks) {
+        if (rawT is! Map) continue;
+        final t = Track.fromJson(Map<String, dynamic>.from(rawT));
+        if (t.id.isEmpty) continue;
+        await store.putTrack(t, save: false);
+        trackIds.add(t.id);
+      }
+      if (name == 'Favorites') {
+        final fav = _findPlaylist('Favorites');
+        if (fav != null) {
+          final merged = {...fav.trackIds, ...trackIds}.toList();
+          fav.trackIds = merged;
+          await store.putPlaylist(fav, save: false);
+          importedCount++;
+          continue;
+        }
+      }
+      final existingNames = _playlists.map((p) => p.name.toLowerCase()).toSet();
+      var finalName = name;
+      var n = 2;
+      while (existingNames.contains(finalName.toLowerCase())) {
+        finalName = '$name ($n)';
+        n++;
+      }
+      final pl = Playlist(
+        id: store.nextId('pl'),
+        name: finalName,
+        coverImage: map['coverImage']?.toString() ?? '',
+        trackIds: trackIds,
+      );
+      await store.putPlaylist(pl, save: false);
+      importedCount++;
+    }
+    await store.flush();
+    await _loadLocalPlaylists();
+    syncWithServer();
+    return importedCount;
+  }
+
+  Future<bool> downloadTrack(Track track) async {
+    if (kIsWeb) {
+      if (!supportsWebAudioCache) {
+        _lastError = 'Browser offline cache is unavailable';
+        notifyListeners();
+        return false;
+      }
+      if (_downloadingIds.contains(track.id)) return false;
+      _downloadingIds.add(track.id);
+      _downloadProgress[track.id] = 0.2;
+      notifyListeners();
+      try {
+        final rawUrl = (track.streamUrl != null && track.streamUrl!.isNotEmpty)
+            ? track.streamUrl!
+            : await _apiService.getStreamUrl(track.id);
+        final url = ApiService.resolveStreamUrl(rawUrl);
+        final ok = await cacheAudioUrl(url);
+        if (ok) {
+          track.localPath = 'webcache:$url';
+          await store.putTrack(track);
+          if (_currentTrack?.id == track.id) {
+            _currentTrack!.localPath = track.localPath;
+          }
+          return true;
+        }
+        _lastError = 'Could not cache audio in browser (CORS or network)';
+        return false;
+      } catch (e) {
+        _lastError =
+            'Cache failed: ${e.toString().replaceFirst('Exception: ', '')}';
+        return false;
+      } finally {
+        _downloadingIds.remove(track.id);
+        _downloadProgress.remove(track.id);
+        notifyListeners();
+      }
+    }
+    if (_downloadingIds.contains(track.id)) return false;
+    if (track.localPath != null && await localFileExists(track.localPath!)) {
+      return true;
+    }
+
+    _downloadingIds.add(track.id);
+    _downloadProgress[track.id] = 0;
+    notifyListeners();
 
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final path = '${dir.path}/${track.id}.mp3';
+      final streamUrl =
+          (track.streamUrl != null && track.streamUrl!.isNotEmpty)
+              ? track.streamUrl!
+              : await _apiService.getStreamUrl(track.id);
 
-      final streamUrl = await _apiService.getStreamUrl(track.id);
-      await Dio().download(streamUrl, path);
+      final dirPath = await getDownloadDirectoryPath();
+      if (dirPath == null) {
+        throw Exception('Downloads directory is unavailable on this platform');
+      }
+      final ext = _safeExtension(streamUrl, track.filename);
+      final safeName = track.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final path = '$dirPath/$safeName$ext';
+
+      await _apiService.downloadFile(
+        streamUrl,
+        path,
+        onProgress: (received, total) {
+          if (total > 0) {
+            _downloadProgress[track.id] = received / total;
+            notifyListeners();
+          }
+        },
+      );
 
       track.localPath = path;
-      await isar.writeTxn(() async => await isar.tracks.put(track));
-
-      if (_currentTrack != null && _currentTrack!.id == track.id) {
+      await store.putTrack(track);
+      if (_currentTrack?.id == track.id) {
         _currentTrack!.localPath = path;
       }
-
-      notifyListeners();
+      return true;
     } catch (e) {
-      print("Download error: $e");
+      debugPrint('Download error: $e');
+      _lastError = 'Download failed: ${e.toString().replaceFirst('Exception: ', '')}';
+      return false;
+    } finally {
+      _downloadingIds.remove(track.id);
+      _downloadProgress.remove(track.id);
+      notifyListeners();
     }
   }
 
   Future<void> removeDownload(Track track) async {
     if (track.localPath != null) {
-      final file = File(track.localPath!);
-      if (await file.exists()) {
-        await file.delete();
+      if (kIsWeb && track.localPath!.startsWith('webcache:')) {
+        final url = track.localPath!.substring('webcache:'.length);
+        await removeCachedAudio(url);
+      } else if (!kIsWeb) {
+        await deleteLocalFile(track.localPath!);
       }
-
       track.localPath = null;
-      await isar.writeTxn(() async => await isar.tracks.put(track));
-
-      if (_currentTrack != null && _currentTrack!.id == track.id) {
+      await store.clearLocalPath(track.id);
+      if (_currentTrack?.id == track.id) {
         _currentTrack!.localPath = null;
       }
-
       notifyListeners();
     }
   }
 
   Future<void> clearAllDownloads() async {
-    final downloadedTracks =
-        await isar.tracks.filter().localPathIsNotNull().findAll();
-
-    await isar.writeTxn(() async {
-      for (var track in downloadedTracks) {
-        if (track.localPath != null) {
-          final file = File(track.localPath!);
-          if (await file.exists()) {
-            await file.delete();
-          }
-          track.localPath = null;
-          await isar.tracks.put(track);
-
-          if (_currentTrack != null && _currentTrack!.id == track.id) {
-            _currentTrack!.localPath = null;
-          }
+    final downloaded = store.getDownloadedTracks();
+    for (final track in downloaded) {
+      if (track.localPath != null) {
+        await deleteLocalFile(track.localPath!);
+        track.localPath = null;
+        await store.putTrack(track, save: false);
+        if (_currentTrack?.id == track.id) {
+          _currentTrack!.localPath = null;
         }
       }
-    });
-
+    }
+    await store.flush();
     notifyListeners();
   }
 
   Future<void> clearDataOnLogout() async {
-    _isSyncing = false; // Важно сбросить флаг!
-
+    _isSyncing = false;
+    _isAuthenticated = false;
     await _audioHandler.stop();
 
-    final downloadedTracks =
-        await isar.tracks.filter().localPathIsNotNull().findAll();
-    for (var track in downloadedTracks) {
+    final downloaded = store.getDownloadedTracks();
+    for (final track in downloaded) {
       if (track.localPath != null) {
         try {
-          final file = File(track.localPath!);
-          if (await file.exists()) {
-            await file.delete();
-          }
+          await deleteLocalFile(track.localPath!);
         } catch (e) {
-          print("Error deleting file on logout: $e");
+          debugPrint('Error deleting file on logout: $e');
         }
       }
     }
 
-    await isar.writeTxn(() async {
-      await isar.playlists.clear();
-      await isar.tracks.clear();
-    });
-
+    await store.clearLibraryData();
     _playlists = [];
     _currentTrack = null;
     _currentPlaylist = [];
     _currentIndex = -1;
     _recentTracks.clear();
+    _lastError = null;
+    await _loadLocalPlaylists();
+  }
 
-    notifyListeners();
+  @override
+  void dispose() {
+    _sleepTimer?.cancel();
+    _connectivitySub?.cancel();
+    _stateSub?.cancel();
+    _durationSub?.cancel();
+    _positionSub?.cancel();
+    _favoritesController.close();
+    super.dispose();
   }
 }

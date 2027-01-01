@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -14,10 +15,20 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str
 
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, v: str) -> str:
+        if isinstance(v, str):
+            if v.startswith("postgres://"):
+                return "postgresql+asyncpg://" + v[len("postgres://"):]
+            if v.startswith("postgresql://"):
+                return "postgresql+asyncpg://" + v[len("postgresql://"):]
+        return v
+
     REDIS_URL: str = "redis://localhost:6379"
 
-    DAB_API_URL: str
-    SECRET_USER_AGENT: str
+    INTERNET_ARCHIVE_BASE_URL: str = "https://archive.org"
+    CORS_ORIGINS: list[str] = ["*"]
 
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
@@ -26,10 +37,16 @@ class Settings(BaseSettings):
 
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 465
-    SMTP_USER: str
-    SMTP_PASSWORD: str
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+
+    FRONTEND_URL: str = "http://localhost:8085"
+    BACKEND_PUBLIC_URL: str = "http://localhost:8000"
+
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GITHUB_CLIENT_ID: str = ""
+    GITHUB_CLIENT_SECRET: str = ""
 
 
 settings = Settings()
-
-DAB_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60

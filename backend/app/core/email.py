@@ -17,13 +17,16 @@ async def send_email(to_email: str, subject: str, body: str):
     message.set_content(body)
 
     try:
+        use_tls = settings.SMTP_PORT == 465
+        start_tls = settings.SMTP_PORT == 587
         await aiosmtplib.send(
             message,
             hostname=settings.SMTP_HOST,
             port=settings.SMTP_PORT,
             username=settings.SMTP_USER,
             password=settings.SMTP_PASSWORD,
-            use_tls=True,
+            use_tls=use_tls,
+            start_tls=start_tls,
         )
     except Exception as e:
-        print("failed to send email")
+        print(f"Failed to send email to {to_email}: {e}")

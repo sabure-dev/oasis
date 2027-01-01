@@ -1,73 +1,70 @@
 import 'package:flutter/material.dart';
-import 'package:isar/isar.dart';
 
-part 'gradient_theme.g.dart';
-
-@collection
-class GradientThemeModel {
-  Id? id;
-
-  late int startColorValue;
-  late int endColorValue;
-  late String name;
-  late bool isPreset;
-  late bool isCurrent;
-
-  GradientThemeModel({
-    this.id,
-    required this.startColorValue,
-    required this.endColorValue,
-    required this.name,
-    this.isPreset = false,
-    this.isCurrent = false,
-  });
-
-  Map<String, dynamic> toJson() => {
-        'startColor': startColorValue,
-        'endColor': endColorValue,
-        'name': name,
-        'isPreset': isPreset,
-        'isCurrent': isCurrent,
-      };
-}
-
-// Класс для работы с темой (используется в провайдере)
 class GradientTheme {
-  final int? id;
-  final Color startColor;
-  final Color endColor;
+  final String? id;
+  final Color startColor; // Accent color
+  final Color endColor; // Background color
+  final Color? surfaceColor;
+  final Color? surfaceSoftColor;
+  final Color? textPrimaryColor;
+  final Color? textSecondaryColor;
+  final bool? isDarkOverride;
   final String name;
   final bool isPreset;
   final bool isCurrent;
 
-  GradientTheme({
+  const GradientTheme({
     this.id,
     required this.startColor,
     required this.endColor,
+    this.surfaceColor,
+    this.surfaceSoftColor,
+    this.textPrimaryColor,
+    this.textSecondaryColor,
+    this.isDarkOverride,
     required this.name,
     this.isPreset = false,
     this.isCurrent = false,
   });
 
-  GradientThemeModel toModel() {
-    return GradientThemeModel(
-      id: id,
-      startColorValue: startColor.value,
-      endColorValue: endColor.value,
-      name: name,
-      isPreset: isPreset,
-      isCurrent: isCurrent,
-    );
-  }
+  bool get isDark =>
+      isDarkOverride ?? endColor.computeLuminance() < 0.35;
 
-  factory GradientTheme.fromModel(GradientThemeModel model) {
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'startColor': startColor.toARGB32(),
+        'endColor': endColor.toARGB32(),
+        'surfaceColor': surfaceColor?.toARGB32(),
+        'surfaceSoftColor': surfaceSoftColor?.toARGB32(),
+        'textPrimaryColor': textPrimaryColor?.toARGB32(),
+        'textSecondaryColor': textSecondaryColor?.toARGB32(),
+        'isDarkOverride': isDarkOverride,
+        'name': name,
+        'isPreset': isPreset,
+        'isCurrent': isCurrent,
+      };
+
+  factory GradientTheme.fromJson(Map<String, dynamic> json) {
     return GradientTheme(
-      id: model.id,
-      startColor: Color(model.startColorValue),
-      endColor: Color(model.endColorValue),
-      name: model.name,
-      isPreset: model.isPreset,
-      isCurrent: model.isCurrent,
+      id: json['id']?.toString(),
+      startColor: Color((json['startColor'] as num).toInt()),
+      endColor: Color((json['endColor'] as num).toInt()),
+      surfaceColor: json['surfaceColor'] != null
+          ? Color((json['surfaceColor'] as num).toInt())
+          : null,
+      surfaceSoftColor: json['surfaceSoftColor'] != null
+          ? Color((json['surfaceSoftColor'] as num).toInt())
+          : null,
+      textPrimaryColor: json['textPrimaryColor'] != null
+          ? Color((json['textPrimaryColor'] as num).toInt())
+          : null,
+      textSecondaryColor: json['textSecondaryColor'] != null
+          ? Color((json['textSecondaryColor'] as num).toInt())
+          : null,
+      isDarkOverride: json['isDarkOverride'] as bool?,
+      name: json['name'] as String? ?? 'Custom Theme',
+      isPreset: json['isPreset'] as bool? ?? false,
+      isCurrent: json['isCurrent'] as bool? ?? false,
     );
   }
 
@@ -84,9 +81,14 @@ class GradientTheme {
   int get hashCode => startColor.hashCode ^ endColor.hashCode ^ name.hashCode;
 
   GradientTheme copyWith({
-    int? id,
+    String? id,
     Color? startColor,
     Color? endColor,
+    Color? surfaceColor,
+    Color? surfaceSoftColor,
+    Color? textPrimaryColor,
+    Color? textSecondaryColor,
+    bool? isDarkOverride,
     String? name,
     bool? isPreset,
     bool? isCurrent,
@@ -95,6 +97,11 @@ class GradientTheme {
       id: id ?? this.id,
       startColor: startColor ?? this.startColor,
       endColor: endColor ?? this.endColor,
+      surfaceColor: surfaceColor ?? this.surfaceColor,
+      surfaceSoftColor: surfaceSoftColor ?? this.surfaceSoftColor,
+      textPrimaryColor: textPrimaryColor ?? this.textPrimaryColor,
+      textSecondaryColor: textSecondaryColor ?? this.textSecondaryColor,
+      isDarkOverride: isDarkOverride ?? this.isDarkOverride,
       name: name ?? this.name,
       isPreset: isPreset ?? this.isPreset,
       isCurrent: isCurrent ?? this.isCurrent,

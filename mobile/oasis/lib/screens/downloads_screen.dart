@@ -1,10 +1,9 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:isar/isar.dart';
 import 'package:oasis/models/track.dart';
 import 'package:oasis/providers/player_provider.dart';
-import 'package:oasis/providers/theme_provider.dart';
-import 'package:oasis/widgets/glass_card.dart';
+import 'package:oasis/services/storage_backend.dart';
+import 'package:oasis/theme/oasis_tokens.dart';
+import 'package:oasis/widgets/track_tile.dart';
 import 'package:provider/provider.dart';
 
 class DownloadsScreen extends StatefulWidget {
@@ -25,19 +24,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   }
 
   Future<void> _loadDownloads() async {
-    final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
-    final tracks = await playerProvider.isar.tracks
-        .filter()
-        .localPathIsNotNull()
-        .findAll();
-
+    final tracks = context.read<PlayerProvider>().getDownloadedTracks();
     final validTracks = <Track>[];
-    for (var track in tracks) {
-      if (track.localPath != null && await File(track.localPath!).exists()) {
+    for (final track in tracks) {
+      if (track.localPath != null && await localFileExists(track.localPath!)) {
         validTracks.add(track);
       }
     }
-
     if (mounted) {
       setState(() {
         _tracks = validTracks;
@@ -47,46 +40,42 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   }
 
   Future<void> _deleteTrack(Track track) async {
-    final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
-    await playerProvider.removeDownload(track);
-    _loadDownloads();
+    await context.read<PlayerProvider>().removeDownload(track);
+    await _loadDownloads();
   }
 
-  Future<void> _deleteAll(Color primaryColor) async {
-    final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
-
+  Future<void> _deleteAll() async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.grey[900],
-        title: const Text('Delete All?', style: TextStyle(color: Colors.white)),
+      builder: (ctx) => buildOasisDialog(
+        context,
+        title: const Text('Delete all downloads?'),
         content: const Text(
-          'This will remove all downloaded music from your device.',
-          style: TextStyle(color: Colors.white70),
+          'All offline audio files will be removed from this device.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+            child: const Text('Cancel'),
           ),
-          TextButton(
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: OasisPalette.danger,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: primaryColor),
-            child: const Text('Delete'),
+            child: const Text('Delete all'),
           ),
         ],
       ),
     );
 
-    if (confirm == true) {
-      await playerProvider.clearAllDownloads();
+    if (confirm == true && mounted) {
+      await context.read<PlayerProvider>().clearAllDownloads();
+      await _loadDownloads();
       if (mounted) {
-        _loadDownloads();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('All downloads deleted'),
-            backgroundColor: primaryColor,
-          ),
+          const SnackBar(content: Text('All downloads deleted')),
         );
       }
     }
@@ -94,106 +83,65 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Provider.of<ThemeProvider>(context).currentTheme;
-    final primaryColor = theme.startColor;
+    final p = context.oasis;
+    final player = context.watch<PlayerProvider>();
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [theme.startColor, theme.endColor],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        ),
+    return Scaffold(
+      backgroundColor: p.background,
+      appBar: AppBar(
+        title: const Text('Downloads'),
+        actions: [
+          if (_tracks.isNotEmpty)
+            IconButton(
+              tooltip: 'Delete all',
+              icon: const Icon(Icons.delete_sweep_rounded),
+              onPressed: _deleteAll,
+            ),
+        ],
       ),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: () => Navigator.pop(context),
-          ),
-          title: const Text('Downloads', style: TextStyle(color: Colors.white)),
-          actions: [
-            if (_tracks.isNotEmpty)
-              IconButton(
-                // Эта иконка белая полупрозрачная (Colors.white70)
-                icon: const Icon(Icons.delete_sweep, color: Colors.white70),
-                onPressed: () => _deleteAll(primaryColor),
-                tooltip: "Delete All",
-              ),
-          ],
-        ),
-        body: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : _tracks.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No downloads yet',
-                      style: TextStyle(color: Colors.white54, fontSize: 16),
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(20),
-                    itemCount: _tracks.length,
-                    itemBuilder: (context, index) {
-                      final track = _tracks[index];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: GlassCard(
-                          child: ListTile(
-                            // --- ИСПРАВЛЕНИЕ 2: Скругляем эффекты нажатия ---
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 4),
-                            leading: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.network(
-                                track.albumCover,
-                                width: 50,
-                                height: 50,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  width: 50,
-                                  height: 50,
-                                  color: Colors.white10,
-                                  child: const Icon(Icons.music_note,
-                                      color: Colors.white),
-                                ),
-                              ),
-                            ),
-                            title: Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w500),
-                            ),
-                            subtitle: Text(
-                              track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white54),
-                            ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline,
-                                  color: Colors.white70),
-                              onPressed: () => _deleteTrack(track),
-                            ),
-                            onTap: () {
-                               Provider.of<PlayerProvider>(context, listen: false)
-                                  .play(track, playlist: _tracks);
-                            },
-                          ),
-                        ),
-                      );
-                    },
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _tracks.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.offline_pin_outlined,
+                        size: 56,
+                        color: p.textTertiary,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'No downloads yet',
+                        style: OasisText.subtitle
+                            .copyWith(color: p.textSecondary),
+                      ),
+                    ],
                   ),
-      ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 120),
+                  itemCount: _tracks.length,
+                  itemBuilder: (context, index) {
+                    final track = _tracks[index];
+                    final isCurrent = player.currentTrack?.id == track.id;
+                    return TrackTile(
+                      track: track,
+                      isCurrent: isCurrent,
+                      isPlaying: isCurrent && player.isPlaying,
+                      onTap: () => player.play(track, playlist: _tracks),
+                      trailing: IconButton(
+                        tooltip: 'Remove download',
+                        icon: Icon(
+                          Icons.delete_outline_rounded,
+                          color: p.textSecondary,
+                        ),
+                        onPressed: () => _deleteTrack(track),
+                      ),
+                    );
+                  },
+                ),
     );
   }
 }

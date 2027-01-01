@@ -1,184 +1,216 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:oasis/models/gradient_theme.dart';
 import 'package:oasis/providers/theme_provider.dart';
 import 'package:oasis/screens/theme_customizer_screen.dart';
-import 'package:oasis/widgets/gradient_preview.dart';
+import 'package:oasis/theme/oasis_tokens.dart';
+import 'package:provider/provider.dart';
 
 class ThemeSelectionScreen extends StatelessWidget {
   const ThemeSelectionScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final p = context.oasis;
     return Consumer<ThemeProvider>(
       builder: (context, themeProvider, _) {
-        final gradient = LinearGradient(
-          colors: [
-            themeProvider.currentTheme.startColor,
-            themeProvider.currentTheme.endColor,
-          ],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        );
-
+        final current = themeProvider.currentTheme;
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('Themes', style: TextStyle(color: Colors.white)),
-            elevation: 0,
-            backgroundColor: Colors.transparent,
-            iconTheme: const IconThemeData(color: Colors.white),
-          ),
-          extendBodyBehindAppBar: true,
-          body: Container(
-            decoration: BoxDecoration(gradient: gradient),
-            child: ListView(
-              padding: const EdgeInsets.only(left: 16, right: 16, top: 100, bottom: 100),
-              children: [
-                _buildThemeSection(
-                  context,
-                  'Presets',
-                  themeProvider.presetThemes,
-                  themeProvider,
-                  isPreset: true,
+          backgroundColor: p.background,
+          appBar: AppBar(title: const Text('Themes')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
+            children: [
+              const OasisSectionHeader(title: 'Studio'),
+              const SizedBox(height: 12),
+              ...themeProvider.studioThemes.map(
+                (t) => _ThemeSwatchCard(
+                  theme: t,
+                  selected: current == t,
+                  onTap: () => themeProvider.setTheme(t),
                 ),
-                const SizedBox(height: 24),
-                if (themeProvider.customThemes.isNotEmpty)
-                  _buildThemeSection(
-                    context,
-                    'Custom Themes',
-                    themeProvider.customThemes,
-                    themeProvider,
-                    isPreset: false,
-                  ),
-                const SizedBox(height: 24),
-                ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) =>
-                            const ThemeCustomizerScreen(),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.add),
-                  label: const Text('Create Custom Theme'),
+              ),
+              const SizedBox(height: 20),
+              const OasisSectionHeader(title: 'Cozy'),
+              const SizedBox(height: 12),
+              ...themeProvider.cozyThemes.map(
+                (t) => _ThemeSwatchCard(
+                  theme: t,
+                  selected: current == t,
+                  onTap: () => themeProvider.setTheme(t),
                 ),
+              ),
+              if (themeProvider.customThemes.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                const OasisSectionHeader(title: 'Custom themes'),
+                const SizedBox(height: 12),
+                ...List.generate(themeProvider.customThemes.length, (i) {
+                  final t = themeProvider.customThemes[i];
+                  return _ThemeSwatchCard(
+                    theme: t,
+                    selected: current == t,
+                    onTap: () => themeProvider.setTheme(t),
+                    onDelete: () => themeProvider.removeCustomTheme(i),
+                  );
+                }),
               ],
-            ),
+              const SizedBox(height: 24),
+              SizedBox(
+                height: 50,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: p.accent,
+                    foregroundColor: p.onAccent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(OasisRadii.lg),
+                    ),
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ThemeCustomizerScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text(
+                    'Create custom theme',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       },
     );
   }
+}
 
-  Widget _buildThemeSection(
-    BuildContext context,
-    String title,
-    List themes,
-    dynamic themeProvider,
-    {required bool isPreset}
-  ) {
-    if (themes.isEmpty && !isPreset) {
-      return const SizedBox.shrink();
-    }
+class _ThemeSwatchCard extends StatelessWidget {
+  final GradientTheme theme;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback? onDelete;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w500),
-        ),
-        const SizedBox(height: 12),
-        ...List.generate(
-          themes.length,
-          (index) {
-            final theme = themes[index];
-            final isSelected =
-                themeProvider.currentTheme == theme;
+  const _ThemeSwatchCard({
+    required this.theme,
+    required this.selected,
+    required this.onTap,
+    this.onDelete,
+  });
 
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: GestureDetector(
-                onTap: () {
-                  themeProvider.setTheme(theme);
-                  Navigator.pop(context);
-                },
-                onLongPress: !isPreset
-                    ? () {
-                        showDialog(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            title: const Text('Delete Theme?'),
-                            content: Text(
-                              'Are you sure you want to delete "${theme.name}"?',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: const Text('Cancel'),
-                              ),
-                              TextButton(
-                                onPressed: () {
-                                  themeProvider
-                                      .removeCustomTheme(index);
-                                  Navigator.pop(context);
-                                },
-                                child: const Text('Delete'),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-                    : null,
-                child: Stack(
-                  children: [
-                    GradientPreview(
-                      startColor: theme.startColor,
-                      endColor: theme.endColor,
-                      height: 80,
-                    ),
-                    Positioned(
-                      left: 16,
-                      top: 0,
-                      bottom: 0,
-                      child: Center(
-                        child: Text(
-                          theme.name,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (isSelected)
-                      Positioned(
-                        right: 16,
-                        top: 0,
-                        bottom: 0,
-                        child: Center(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.3),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            padding: const EdgeInsets.all(8),
-                            child: const Icon(
-                              Icons.check,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+  @override
+  Widget build(BuildContext context) {
+    final preview = OasisPalette.fromTheme(theme);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(OasisRadii.lg),
+          onTap: onTap,
+          child: Ink(
+            height: 80,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(OasisRadii.lg),
+              color: preview.background,
+              border: Border.all(
+                color: selected ? preview.accent : preview.border,
+                width: selected ? 2.2 : 1,
               ),
-            );
-          },
+              boxShadow: [
+                BoxShadow(
+                  color: preview.shadow,
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: preview.accent,
+                  ),
+                  child: Icon(
+                    preview.isDark
+                        ? Icons.dark_mode_rounded
+                        : Icons.wb_sunny_rounded,
+                    color: preview.onAccent,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        theme.name,
+                        style: TextStyle(
+                          color: preview.textPrimary,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          _miniDot(preview.surface, preview.border),
+                          const SizedBox(width: 4),
+                          _miniDot(preview.surfaceSoft, preview.border),
+                          const SizedBox(width: 4),
+                          _miniDot(preview.accent, Colors.transparent),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (onDelete != null)
+                  IconButton(
+                    tooltip: 'Delete theme',
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      color: preview.textSecondary,
+                      size: 20,
+                    ),
+                    onPressed: onDelete,
+                  ),
+                if (selected)
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: preview.accent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.check_rounded,
+                      color: preview.onAccent,
+                      size: 18,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _miniDot(Color color, Color border) {
+    return Container(
+      width: 12,
+      height: 12,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: Border.all(color: border),
+      ),
     );
   }
 }

@@ -4,22 +4,18 @@ import 'package:audioplayers/audioplayers.dart';
 class AudioPlayerHandler extends BaseAudioHandler {
   final _player = AudioPlayer();
 
-  // Колбэки для переключения треков (свяжем их с Provider)
-  Function()? onNextCallback;
-  Function()? onPreviousCallback;
+  void Function()? onNextCallback;
+  void Function()? onPreviousCallback;
 
   AudioPlayerHandler() {
-    // Слушаем состояние плеера
-    _player.onPlayerStateChanged.listen((state) {
+    _player.onPlayerStateChanged.listen((_) {
       _broadcastState();
     });
 
-    // Слушаем позицию (передаем её в broadcast, чтобы обновить шторку)
     _player.onPositionChanged.listen((position) {
       _broadcastState(position: position);
     });
 
-    // Слушаем длительность
     _player.onDurationChanged.listen((duration) {
       final oldItem = mediaItem.value;
       if (oldItem != null) {
@@ -27,52 +23,57 @@ class AudioPlayerHandler extends BaseAudioHandler {
       }
     });
 
-    // Слушаем окончание трека
     _player.onPlayerComplete.listen((_) {
-      playbackState.add(playbackState.value.copyWith(
-        processingState: AudioProcessingState.completed,
-      ));
-      if (onNextCallback != null) onNextCallback!();
+      playbackState.add(
+        playbackState.value.copyWith(
+          processingState: AudioProcessingState.completed,
+          playing: false,
+        ),
+      );
+      onNextCallback?.call();
     });
   }
 
-  /// Обновляет состояние воспроизведения в системе (шторка)
-  Future<void> _broadcastState({Duration? position}) async {
-    // Если позиция не пришла из стрима, пытаемся получить текущую
-    final currentPos =
-        position ?? await _player.getCurrentPosition() ?? Duration.zero;
-
-    playbackState.add(playbackState.value.copyWith(
-      controls: [
-        MediaControl.skipToPrevious,
-        if (_player.state == PlayerState.playing)
-          MediaControl.pause
-        else
-          MediaControl.play,
-        MediaControl.skipToNext,
-      ],
-      systemActions: const {
-        MediaAction.seek,
-        MediaAction.seekForward,
-        MediaAction.seekBackward,
-      },
-      androidCompactActionIndices: const [0, 1, 2],
-      processingState: const {
-        PlayerState.stopped: AudioProcessingState.idle,
-        PlayerState.playing: AudioProcessingState.ready,
-        PlayerState.paused: AudioProcessingState.ready,
-        PlayerState.completed: AudioProcessingState.completed,
-        PlayerState.disposed: AudioProcessingState.idle,
-      }[_player.state]!,
-      playing: _player.state == PlayerState.playing,
-      updatePosition: currentPos,
-      bufferedPosition: Duration.zero,
-      speed: 1.0,
-      queueIndex: 0,
-    ));
+  AudioProcessingState _mapState(PlayerState state) {
+    switch (state) {
+      case PlayerState.playing:
+      case PlayerState.paused:
+        return AudioProcessingState.ready;
+      case PlayerState.completed:
+        return AudioProcessingState.completed;
+      case PlayerState.stopped:
+      case PlayerState.disposed:
+        return AudioProcessingState.idle;
+    }
   }
 
-  // --- Override методов управления (из шторки) ---
+  Future<void> _broadcastState({Duration? position}) async {
+    final currentPos =
+        position ?? await _player.getCurrentPosition() ?? Duration.zero;
+    final playing = _player.state == PlayerState.playing;
+
+    playbackState.add(
+      playbackState.value.copyWith(
+        controls: [
+          MediaControl.skipToPrevious,
+          playing ? MediaControl.pause : MediaControl.play,
+          MediaControl.skipToNext,
+        ],
+        systemActions: const {
+          MediaAction.seek,
+          MediaAction.seekForward,
+          MediaAction.seekBackward,
+        },
+        androidCompactActionIndices: const [0, 1, 2],
+        processingState: _mapState(_player.state),
+        playing: playing,
+        updatePosition: currentPos,
+        bufferedPosition: Duration.zero,
+        speed: 1.0,
+        queueIndex: 0,
+      ),
+    );
+  }
 
   @override
   Future<void> play() => _player.resume();
@@ -88,20 +89,18 @@ class AudioPlayerHandler extends BaseAudioHandler {
 
   @override
   Future<void> skipToNext() async {
-    if (onNextCallback != null) onNextCallback!();
+    onNextCallback?.call();
   }
 
   @override
   Future<void> skipToPrevious() async {
-    if (onPreviousCallback != null) onPreviousCallback!();
+    onPreviousCallback?.call();
   }
 
   @override
-  Future<void> updateMediaItem(MediaItem item) async {
-    mediaItem.add(item);
+  Future<void> updateMediaItem(MediaItem mediaItem) async {
+    this.mediaItem.add(mediaItem);
   }
-
-  // --- Внутренние методы (вызываются из Provider) ---
 
   Future<void> setSourceUrl(String url) async {
     await _player.setSourceUrl(url);
@@ -112,15 +111,17 @@ class AudioPlayerHandler extends BaseAudioHandler {
   }
 
   Future<void> setVolume(double volume) async {
-    await _player.setVolume(volume);
+    await _player.setVolume(volume.clamp(0.0, 1.0));
   }
 
-  /// Метод для получения текущей позиции (нужен в Provider)
+  Future<void> setPlaybackRate(double rate) async {
+    await _player.setPlaybackRate(rate.clamp(0.5, 2.0));
+  }
+
   Future<Duration> getCurrentPosition() async {
     return await _player.getCurrentPosition() ?? Duration.zero;
   }
 
-  // Пробрасываем стримы для UI
   Stream<Duration> get onPositionChanged => _player.onPositionChanged;
 
   Stream<Duration> get onDurationChanged => _player.onDurationChanged;
