@@ -3532,7 +3532,9 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
   @override
   void initState() {
     super.initState();
-    final seed = _deriveFallbackPalette(widget.fallbackColor);
+    final seed = widget.imageUrl.isNotEmpty
+        ? _deriveFallbackPalette(const Color(0xFF1F2026))
+        : _deriveFallbackPalette(widget.fallbackColor);
     _fromColors = seed;
     _toColors = seed;
     _ticker = createTicker((elapsed) {
@@ -3587,41 +3589,65 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
     super.dispose();
   }
 
-  /// Guarantees distinct hue separation so even monochrome/two-tone covers
-  /// (e.g. black + yellow) produce clearly visible shifting color gradients.
-  Color _ensureHueSpread(Color candidate, Color anchor, double shiftDeg) {
-    final a = HSLColor.fromColor(anchor);
-    final c = HSLColor.fromColor(candidate);
-    final rawDiff = (c.hue - a.hue).abs() % 360;
-    final diff = rawDiff > 180 ? 360 - rawDiff : rawDiff;
-    if (diff < 32 || c.saturation < 0.24) {
-      return a
-          .withHue((a.hue + shiftDeg) % 360)
-          .withSaturation(math.max(a.saturation, 0.62).clamp(0.45, 0.92))
-          .withLightness(c.lightness.clamp(0.28, 0.46))
-          .toColor();
+  /// Prevents darkened yellows (e.g. Trench black+yellow) from turning muddy olive-green
+  /// by gently warming their hue toward golden-amber as lightness decreases.
+  double _warmDarkYellowHue(double hue, double lightness) {
+    if (hue >= 42 && hue <= 76 && lightness < 0.44) {
+      final t = ((0.44 - lightness) / 0.30).clamp(0.0, 1.0);
+      return (hue - 14.0 * t + 360.0) % 360.0;
     }
-    return candidate;
+    return hue;
   }
 
-  /// Ensures extracted cover colors feel lush and luminous like Apple Music,
-  /// even for mostly-black or high-contrast albums (e.g. yellow + black).
+  /// Creates an authentic depth shade from a real cover color without inventing
+  /// unrelated hues (e.g. keeping yellow covers yellow/amber/bronze, never green).
+  Color _harmonizeAnalogous(
+    Color anchor, {
+    required double hueShiftDeg,
+    required double lightness,
+    double satScale = 0.96,
+  }) {
+    final a = HSLColor.fromColor(anchor);
+    final sat = a.saturation < 0.10
+        ? a.saturation
+        : (a.saturation * satScale).clamp(0.24, 0.92);
+    final rawHue = (a.hue + hueShiftDeg + 360.0) % 360.0;
+    final hue = _warmDarkYellowHue(rawHue, lightness);
+    return a
+        .withHue(hue)
+        .withSaturation(sat)
+        .withLightness(lightness.clamp(0.08, 0.56))
+        .toColor();
+  }
+
+  /// Ensures extracted cover colors feel lush and luminous like Apple Music
+  /// while staying strictly faithful to the album art's actual palette.
   Color _liftGlowColor(Color raw, {double minL = 0.26, double maxL = 0.50}) {
     final hsl = HSLColor.fromColor(raw);
     final sat = hsl.saturation < 0.08
         ? hsl.saturation
-        : (hsl.saturation * 1.24).clamp(0.42, 0.94);
+        : (hsl.saturation * 1.15).clamp(0.26, 0.92);
     final light = hsl.lightness.clamp(minL, maxL);
-    return hsl.withSaturation(sat).withLightness(light).toColor();
+    final hue = _warmDarkYellowHue(hsl.hue, light);
+    return hsl.withHue(hue).withSaturation(sat).withLightness(light).toColor();
   }
 
   List<Color> _deriveFallbackPalette(Color base) {
-    final hsl = HSLColor.fromColor(_liftGlowColor(base, minL: 0.30, maxL: 0.46));
+    final c0 = _liftGlowColor(base, minL: 0.24, maxL: 0.44);
+    final isNeutral = HSLColor.fromColor(base).saturation < 0.12;
+    if (isNeutral) {
+      return const [
+        Color(0xFF282932),
+        Color(0xFF1F2028),
+        Color(0xFF181920),
+        Color(0xFF101116),
+      ];
+    }
     return [
-      hsl.toColor(),
-      hsl.withHue((hsl.hue + 48) % 360).withLightness(0.36).toColor(),
-      hsl.withHue((hsl.hue + 302) % 360).withLightness(0.28).toColor(),
-      hsl.withHue((hsl.hue + 18) % 360).withLightness(0.14).toColor(),
+      c0,
+      _harmonizeAnalogous(c0, hueShiftDeg: -12, lightness: 0.32, satScale: 0.92),
+      _harmonizeAnalogous(c0, hueShiftDeg: 14, lightness: 0.22, satScale: 0.82),
+      _harmonizeAnalogous(c0, hueShiftDeg: -8, lightness: 0.13, satScale: 0.65),
     ];
   }
 
@@ -3656,46 +3682,84 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
       );
       if (!mounted) return;
 
-      final candidates = <Color>[
+      // Prefer actual dominant palette swatches ranked by pixel population so
+      // compression artifacts never hijack the background color.
+      final ranked = palette.paletteColors.toList()
+        ..sort((a, b) => b.population.compareTo(a.population));
+      final rich = ranked
+          .map((s) => s.color)
+          .where((c) {
+            final hsl = HSLColor.fromColor(c);
+            return hsl.saturation >= 0.24 &&
+                hsl.lightness >= 0.14 &&
+                hsl.lightness <= 0.86;
+          })
+          .toList();
+
+      final fallbackSwatches = <Color>[
         if (palette.vibrantColor != null) palette.vibrantColor!.color,
         if (palette.lightVibrantColor != null)
           palette.lightVibrantColor!.color,
         if (palette.darkVibrantColor != null) palette.darkVibrantColor!.color,
         if (palette.mutedColor != null) palette.mutedColor!.color,
-        if (palette.lightMutedColor != null) palette.lightMutedColor!.color,
         if (palette.dominantColor != null) palette.dominantColor!.color,
       ];
-
-      // Prioritize genuinely saturated colors so black/white album art doesn't flatten the glow.
-      final vibrant = candidates
-          .where((c) => HSLColor.fromColor(c).saturation >= 0.22)
-          .toList();
-      final source = vibrant.isNotEmpty ? vibrant : candidates;
+      final source = rich.isNotEmpty ? rich : fallbackSwatches;
 
       if (source.isEmpty) {
         _setPalette(_deriveFallbackPalette(widget.fallbackColor));
         return;
       }
 
-      final c0 = _liftGlowColor(source[0], minL: 0.34, maxL: 0.52);
-      final raw1 = source.length > 1 ? source[1] : c0;
-      final c1 = _ensureHueSpread(
-        _liftGlowColor(raw1, minL: 0.28, maxL: 0.46),
-        c0,
-        52,
-      );
-      final raw2 = source.length > 2 ? source[2] : c0;
-      final c2 = _ensureHueSpread(
-        _liftGlowColor(raw2, minL: 0.22, maxL: 0.40),
-        c0,
-        -58,
-      );
-      final c3 = _liftGlowColor(
+      double hueDiff(Color a, Color b) {
+        final ha = HSLColor.fromColor(a).hue;
+        final hb = HSLColor.fromColor(b).hue;
+        final d = (ha - hb).abs() % 360.0;
+        return d > 180.0 ? 360.0 - d : d;
+      }
+
+      final c0 = _liftGlowColor(source[0], minL: 0.34, maxL: 0.50);
+
+      // Pick genuine distinct hues from the cover only when they truly exist.
+      Color? distinct1;
+      Color? distinct2;
+      for (final cand in source.skip(1)) {
+        if (distinct1 == null && hueDiff(cand, source[0]) >= 26) {
+          distinct1 = cand;
+        } else if (distinct1 != null &&
+            distinct2 == null &&
+            hueDiff(cand, source[0]) >= 26 &&
+            hueDiff(cand, distinct1) >= 26) {
+          distinct2 = cand;
+          break;
+        }
+      }
+
+      // If the cover is two-tone (e.g. Trench yellow+black), stay strictly in its
+      // native hue family using warm golden/amber/bronze depth variations.
+      final c1 = distinct1 != null
+          ? _liftGlowColor(distinct1, minL: 0.28, maxL: 0.45)
+          : _harmonizeAnalogous(
+              c0,
+              hueShiftDeg: -10,
+              lightness: 0.34,
+              satScale: 0.94,
+            );
+      final c2 = distinct2 != null
+          ? _liftGlowColor(distinct2, minL: 0.22, maxL: 0.38)
+          : _harmonizeAnalogous(
+              c0,
+              hueShiftDeg: -18,
+              lightness: 0.21,
+              satScale: 0.80,
+            );
+      final c3 = _harmonizeAnalogous(
         palette.darkVibrantColor?.color ??
             palette.darkMutedColor?.color ??
             source.last,
-        minL: 0.11,
-        maxL: 0.24,
+        hueShiftDeg: -6,
+        lightness: 0.12,
+        satScale: 0.62,
       );
 
       _setPalette([c0, c1, c2, c3]);
