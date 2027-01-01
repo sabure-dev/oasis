@@ -229,7 +229,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             ],
                           ),
                         ),
-                        if (tracks.isNotEmpty)
+                        if (recent.isNotEmpty ||
+                            playlists.isNotEmpty ||
+                            tracks.isNotEmpty)
                           IconButton(
                             tooltip: 'Surprise me',
                             icon: Icon(
@@ -237,7 +239,20 @@ class _HomeScreenState extends State<HomeScreen> {
                               color: p.accent,
                             ),
                             onPressed: () {
-                              final shuffled = List<Track>.from(tracks)
+                              final seen = <String>{};
+                              final personal = <Track>[];
+                              for (final pl in playlists) {
+                                for (final t in player.getTracksForPlaylist(pl)) {
+                                  if (seen.add(t.id)) personal.add(t);
+                                }
+                              }
+                              for (final t in recent) {
+                                if (seen.add(t.id)) personal.add(t);
+                              }
+                              final pool =
+                                  personal.isNotEmpty ? personal : tracks;
+                              if (pool.isEmpty) return;
+                              final shuffled = List<Track>.from(pool)
                                 ..shuffle();
                               player.play(shuffled.first, playlist: shuffled);
                             },
@@ -265,217 +280,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
-                // Cozy pastel mood chips
-                SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: 40,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: EdgeInsets.symmetric(horizontal: hPad),
-                      itemCount: oasisMoods.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final mood = oasisMoods[index];
-                        final selected = index == _selectedMoodIndex;
-                        return GestureDetector(
-                          onTap: () {
-                            if (_selectedMoodIndex == index) return;
-                            setState(() => _selectedMoodIndex = index);
-                            _loadMood(index);
-                          },
-                          child: AnimatedContainer(
-                            duration: reducedMotion
-                                ? Duration.zero
-                                : const Duration(milliseconds: 220),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: selected ? p.accent : p.surface,
-                              borderRadius:
-                                  BorderRadius.circular(OasisRadii.pill),
-                              border: Border.all(
-                                color: selected ? p.accent : p.border,
-                              ),
-                              boxShadow: selected
-                                  ? [
-                                      BoxShadow(
-                                        color: p.accent.withValues(alpha: 0.28),
-                                        blurRadius: 10,
-                                        offset: const Offset(0, 3),
-                                      ),
-                                    ]
-                                  : null,
-                            ),
-                            child: Text(
-                              mood.label,
-                              style: TextStyle(
-                                color: selected ? p.onAccent : p.textPrimary,
-                                fontSize: 13.5,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                // Quick picks
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(hPad, 28, hPad, 14),
-                  sliver: SliverToBoxAdapter(
-                    child: OasisSectionHeader(
-                      eyebrow: 'Start listening · ${_activeMood.label}',
-                      title: 'Quick picks',
-                      trailing: quickPicks.isNotEmpty
-                          ? OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: p.textPrimary,
-                                backgroundColor: p.surface,
-                                side: BorderSide(color: p.border),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 6,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius:
-                                      BorderRadius.circular(OasisRadii.pill),
-                                ),
-                              ),
-                              onPressed: () => player.play(
-                                quickPicks.first,
-                                playlist: quickPicks,
-                              ),
-                              child: const Text(
-                                'Play all',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
-                ),
-                SliverToBoxAdapter(
-                  child: _loadingMood && quickPicks.isEmpty
-                      ? const SizedBox(
-                          height: 220,
-                          child: Center(child: CircularProgressIndicator()),
-                        )
-                      : _moodError != null && quickPicks.isEmpty
-                          ? Padding(
-                              padding: EdgeInsets.symmetric(horizontal: hPad),
-                              child: GlassCard(
-                                borderRadius: OasisRadii.lg,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 14,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.wifi_off_rounded,
-                                      size: 20,
-                                      color: p.textSecondary,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Offline mode',
-                                            style: OasisText.body.copyWith(
-                                              color: p.textPrimary,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            'Your playlists, history, and saved music stay available below.',
-                                            style: OasisText.caption.copyWith(
-                                              color: p.textSecondary,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => _loadMood(
-                                        _selectedMoodIndex,
-                                        forceRefresh: true,
-                                      ),
-                                      child: const Text('Retry'),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            )
-                          : _QuickPicksGrid(
-                              tracks: quickPicks,
-                              isWide: isWide,
-                              hPad: hPad,
-                              onOpenTracklist: widget.onOpenItemTracks,
-                            ),
-                ),
-                if (featuredAlbums.isNotEmpty) ...[
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(hPad, 30, hPad, 14),
-                    sliver: SliverToBoxAdapter(
-                      child: OasisSectionHeader(
-                        eyebrow: 'Internet Archive',
-                        title: 'Featured releases',
-                        trailing: TextButton(
-                          onPressed: () => widget.onNavigateTab?.call(1),
-                          child: Text(
-                            'Explore all',
-                            style: TextStyle(
-                              color: p.accent,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: CoverFlowCarousel(
-                      height: 248,
-                      viewportFraction: isWide ? 0.27 : 0.56,
-                      initialIndex: 2,
-                      itemCount: featuredAlbums.length,
-                      itemBuilder: (context, index, isFocused) {
-                        final item = featuredAlbums[index];
-                        return _SquareAlbumCard(
-                          track: item,
-                          onTap: () {
-                            if (widget.onOpenItemTracks != null) {
-                              widget.onOpenItemTracks!(item);
-                            } else {
-                              player.play(item, playlist: featuredAlbums);
-                            }
-                          },
-                          onQuickPlay: () =>
-                              player.play(item, playlist: featuredAlbums),
-                        );
-                      },
-                    ),
-                  ),
-                ],
                 if (playlists.isNotEmpty) ...[
                   SliverPadding(
-                    padding: EdgeInsets.fromLTRB(hPad, 26, hPad, 12),
+                    padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 12),
                     sliver: SliverToBoxAdapter(
                       child: OasisSectionHeader(
+                        eyebrow: 'Your library',
                         title: 'Your playlists',
                         trailing: TextButton(
                           onPressed: () => widget.onNavigateTab?.call(2),
@@ -516,7 +326,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
                 if (recent.isNotEmpty) ...[
                   SliverPadding(
-                    padding: EdgeInsets.fromLTRB(hPad, 24, hPad, 10),
+                    padding: EdgeInsets.fromLTRB(
+                      hPad,
+                      playlists.isNotEmpty ? 24 : 12,
+                      hPad,
+                      10,
+                    ),
                     sliver: SliverToBoxAdapter(
                       child: OasisSectionHeader(
                         eyebrow: 'Jump back in',
@@ -553,7 +368,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               ..clearSnackBars()
                               ..showSnackBar(
                                 SnackBar(
-                                  content: const Text('Cleared listening history'),
+                                  content:
+                                      const Text('Cleared listening history'),
                                   action: SnackBarAction(
                                     label: 'Undo',
                                     onPressed: () =>
@@ -634,6 +450,223 @@ class _HomeScreenState extends State<HomeScreen> {
                               ],
                             ),
                           ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                // Recommendations below personal library
+                if (playlists.isNotEmpty || recent.isNotEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(hPad, 30, hPad, 12),
+                    sliver: const SliverToBoxAdapter(
+                      child: OasisSectionHeader(
+                        eyebrow: 'More to explore',
+                        title: 'Discover',
+                      ),
+                    ),
+                  ),
+                // Cozy pastel mood chips (filter recommendations below)
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 40,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.symmetric(horizontal: hPad),
+                      itemCount: oasisMoods.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final mood = oasisMoods[index];
+                        final selected = index == _selectedMoodIndex;
+                        return GestureDetector(
+                          onTap: () {
+                            if (_selectedMoodIndex == index) return;
+                            setState(() => _selectedMoodIndex = index);
+                            _loadMood(index);
+                          },
+                          child: AnimatedContainer(
+                            duration: reducedMotion
+                                ? Duration.zero
+                                : const Duration(milliseconds: 220),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selected ? p.accent : p.surface,
+                              borderRadius:
+                                  BorderRadius.circular(OasisRadii.pill),
+                              border: Border.all(
+                                color: selected ? p.accent : p.border,
+                              ),
+                              boxShadow: selected
+                                  ? [
+                                      BoxShadow(
+                                        color: p.accent.withValues(alpha: 0.28),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Text(
+                              mood.label,
+                              style: TextStyle(
+                                color: selected ? p.onAccent : p.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                // Quick picks
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(hPad, 22, hPad, 14),
+                  sliver: SliverToBoxAdapter(
+                    child: OasisSectionHeader(
+                      eyebrow: 'Internet Archive · ${_activeMood.label}',
+                      title: 'Quick picks',
+                      trailing: quickPicks.isNotEmpty
+                          ? OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: p.textPrimary,
+                                backgroundColor: p.surface,
+                                side: BorderSide(color: p.border),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 6,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius:
+                                      BorderRadius.circular(OasisRadii.pill),
+                                ),
+                              ),
+                              onPressed: () => player.play(
+                                quickPicks.first,
+                                playlist: quickPicks,
+                              ),
+                              child: const Text(
+                                'Play all',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: _loadingMood && quickPicks.isEmpty
+                      ? const SizedBox(
+                          height: 220,
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      : _moodError != null && quickPicks.isEmpty
+                          ? Padding(
+                              padding: EdgeInsets.symmetric(horizontal: hPad),
+                              child: GlassCard(
+                                borderRadius: OasisRadii.lg,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.wifi_off_rounded,
+                                      size: 20,
+                                      color: p.textSecondary,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Offline mode',
+                                            style: OasisText.body.copyWith(
+                                              color: p.textPrimary,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Your playlists, history, and saved music stay available above.',
+                                            style: OasisText.caption.copyWith(
+                                              color: p.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => _loadMood(
+                                        _selectedMoodIndex,
+                                        forceRefresh: true,
+                                      ),
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : _QuickPicksGrid(
+                              tracks: quickPicks,
+                              isWide: isWide,
+                              hPad: hPad,
+                              onOpenTracklist: widget.onOpenItemTracks,
+                            ),
+                ),
+                if (featuredAlbums.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(hPad, 30, hPad, 14),
+                    sliver: SliverToBoxAdapter(
+                      child: OasisSectionHeader(
+                        eyebrow: 'Internet Archive',
+                        title: 'Featured releases',
+                        trailing: TextButton(
+                          onPressed: () => widget.onNavigateTab?.call(1),
+                          child: Text(
+                            'Explore all',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: CoverFlowCarousel(
+                      height: 248,
+                      viewportFraction: isWide ? 0.27 : 0.56,
+                      initialIndex: 2,
+                      itemCount: featuredAlbums.length,
+                      itemBuilder: (context, index, isFocused) {
+                        final item = featuredAlbums[index];
+                        return _SquareAlbumCard(
+                          track: item,
+                          onTap: () {
+                            if (widget.onOpenItemTracks != null) {
+                              widget.onOpenItemTracks!(item);
+                            } else {
+                              player.play(item, playlist: featuredAlbums);
+                            }
+                          },
+                          onQuickPlay: () =>
+                              player.play(item, playlist: featuredAlbums),
                         );
                       },
                     ),
