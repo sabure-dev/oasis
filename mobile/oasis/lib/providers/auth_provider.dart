@@ -1,7 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:oasis/models/user.dart';
 import 'package:oasis/services/api_service.dart';
@@ -15,6 +16,8 @@ class AuthProvider extends ChangeNotifier {
   User? _currentUser;
   bool _isLoading = true;
   bool _isOffline = false;
+  StreamSubscription<Uri>? _linkSub;
+  AppLinks? _appLinks;
 
   bool get isAuthenticated => _isAuthenticated;
   User? get currentUser => _currentUser;
@@ -30,45 +33,79 @@ class AuthProvider extends ChangeNotifier {
   }
 
   AuthProvider() {
+    _initDeepLinks();
     checkAuth();
   }
 
+  void _initDeepLinks() {
+    if (kIsWeb) return;
+    try {
+      _appLinks = AppLinks();
+      _linkSub = _appLinks!.uriLinkStream.listen(_handleIncomingUri);
+    } catch (e) {
+      debugPrint('Deep link init error: $e');
+    }
+  }
+
+  Future<bool> _handleIncomingUri(Uri uri) async {
+    final frag = uri.fragment;
+    final query = uri.query;
+    final raw = frag.isNotEmpty ? frag : query;
+    if (raw.isEmpty) return false;
+    final params = Uri.splitQueryString(
+      raw.startsWith('/') ? raw.substring(1) : raw,
+    );
+    final access = params['access_token'];
+    final refresh = params['refresh_token'];
+    final magicToken = params['magic_token'];
+
+    if (access != null && access.isNotEmpty) {
+      if (kIsWeb) clearUrlFragment();
+      await _apiService.saveExternalTokens(
+        accessToken: access,
+        refreshToken: refresh,
+      );
+      _isAuthenticated = true;
+      await _loadProfile();
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    }
+    if (magicToken != null && magicToken.isNotEmpty) {
+      if (kIsWeb) clearUrlFragment();
+      try {
+        await _apiService.verifyMagicLink(magicToken);
+        _isAuthenticated = true;
+        await _loadProfile();
+        _isLoading = false;
+        notifyListeners();
+        return true;
+      } catch (e) {
+        debugPrint('Magic link verify failed: $e');
+      }
+    }
+    return false;
+  }
+
+  @override
+  void dispose() {
+    _linkSub?.cancel();
+    super.dispose();
+  }
+
   Future<void> checkAuth() async {
-    // Handle OAuth / Magic Link / QR URL hash fragments on Flutter Web
+    // Handle OAuth / Magic Link URL hash fragments on Flutter Web
     if (kIsWeb) {
-      final frag = Uri.base.fragment;
-      if (frag.isNotEmpty) {
-        final params = Uri.splitQueryString(
-          frag.startsWith('/') ? frag.substring(1) : frag,
-        );
-        final access = params['access_token'];
-        final refresh = params['refresh_token'];
-        final magicToken = params['magic_token'];
-        if (access != null && access.isNotEmpty) {
-          clearUrlFragment();
-          await _apiService.saveExternalTokens(
-            accessToken: access,
-            refreshToken: refresh,
-          );
-          _isAuthenticated = true;
-          await _loadProfile();
-          _isLoading = false;
-          notifyListeners();
+      final handled = await _handleIncomingUri(Uri.base);
+      if (handled) return;
+    } else if (_appLinks != null) {
+      try {
+        final initial = await _appLinks!.getInitialLink();
+        if (initial != null && await _handleIncomingUri(initial)) {
           return;
         }
-        if (magicToken != null && magicToken.isNotEmpty) {
-          clearUrlFragment();
-          try {
-            await _apiService.verifyMagicLink(magicToken);
-            _isAuthenticated = true;
-            await _loadProfile();
-            _isLoading = false;
-            notifyListeners();
-            return;
-          } catch (e) {
-            debugPrint('Magic link verify failed: $e');
-          }
-        }
+      } catch (e) {
+        debugPrint('Initial deep link check error: $e');
       }
     }
 

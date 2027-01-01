@@ -20,6 +20,8 @@ dependencies:
   audioplayers: ^6.5.1
   connectivity_plus: ^7.0.0
   qr_flutter: ^4.1.0
+  url_launcher: ^6.3.3
+  app_links: ^7.2.2
 
 dev_dependencies:
   flutter_test:

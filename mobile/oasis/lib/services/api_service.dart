@@ -309,11 +309,14 @@ class ApiService {
     }
   }
 
-  Future<Map<String, dynamic>> requestMagicLink(String email) async {
+  Future<Map<String, dynamic>> requestMagicLink(
+    String email, {
+    bool mobile = !kIsWeb,
+  }) async {
     try {
       final response = await _dio.post(
         '/auth/magic-link/request',
-        data: {'email': email.trim()},
+        data: {'email': email.trim(), 'mobile': mobile},
         options: Options(extra: {'skipAuth': true}),
       );
       return Map<String, dynamic>.from(response.data as Map);
@@ -380,10 +383,14 @@ class ApiService {
     }
   }
 
-  Future<String> getOAuthStartUrl(String provider) async {
+  Future<String> getOAuthStartUrl(
+    String provider, {
+    bool mobile = !kIsWeb,
+  }) async {
     try {
       final response = await _dio.get(
         '/auth/oauth/$provider/start',
+        queryParameters: {'mobile': mobile},
         options: Options(extra: {'skipAuth': true}),
       );
       final data = Map<String, dynamic>.from(response.data as Map);

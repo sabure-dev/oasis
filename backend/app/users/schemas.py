@@ -67,6 +67,7 @@ class ResetPasswordRequest(BaseModel):
 
 class MagicLinkRequest(BaseModel):
     email: EmailStr
+    mobile: bool = False
 
 
 class MagicLinkVerifyRequest(BaseModel):

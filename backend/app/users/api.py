@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, BackgroundTasks, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from config import settings
 from core.dependencies import get_current_user_id
@@ -113,7 +113,41 @@ async def request_magic_link(
         background_tasks: BackgroundTasks,
         service: Annotated[UserService, Depends(get_user_service)]
 ):
-    return await service.request_magic_link(data.email, background_tasks)
+    return await service.request_magic_link(
+        data.email, background_tasks, mobile=data.mobile
+    )
+
+
+@router.get("/magic-link/open", response_class=HTMLResponse, include_in_schema=False)
+async def open_magic_link(token: str):
+    safe_token = token.replace('"', "").replace("<", "").replace(">", "")
+    app_url = f"oasis://auth#magic_token={safe_token}"
+    web_url = f"{settings.FRONTEND_URL.rstrip('/')}/#magic_token={safe_token}"
+    html = f"""<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Open Oasis</title>
+    <meta http-equiv="refresh" content="0;url={app_url}" />
+    <style>
+      body {{ font-family: -apple-system, BlinkMacSystemFont, sans-serif; background:#14111a; color:#f5ece6; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; padding:24px; text-align:center; }}
+      .card {{ max-width:340px; }}
+      a {{ display:block; margin-top:14px; padding:12px 18px; border-radius:999px; text-decoration:none; font-weight:700; }}
+      .primary {{ background:#de9537; color:#1f1612; }}
+      .secondary {{ border:1px solid rgba(255,255,255,.22); color:#f5ece6; }}
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h2>Opening Oasis…</h2>
+      <p>If the app didn’t open automatically, tap below:</p>
+      <a class="primary" href="{app_url}">Open Oasis App</a>
+      <a class="secondary" href="{web_url}">Continue in Browser</a>
+    </div>
+  </body>
+</html>"""
+    return HTMLResponse(content=html)
 
 
 @router.post("/magic-link/verify", response_model=TokenResponse)
@@ -151,9 +185,10 @@ async def approve_qr_login(
 @router.get("/oauth/{provider}/start")
 async def start_oauth(
         provider: str,
-        service: Annotated[UserService, Depends(get_user_service)]
+        service: Annotated[UserService, Depends(get_user_service)],
+        mobile: bool = False,
 ):
-    url = await service.start_oauth(provider)
+    url = await service.start_oauth(provider, mobile=mobile)
     return {"url": url}
 
 
@@ -164,9 +199,15 @@ async def oauth_callback(
         state: str,
         service: Annotated[UserService, Depends(get_user_service)]
 ):
-    tokens = await service.handle_oauth_callback(provider, code, state)
-    dest = (
-        f"{settings.FRONTEND_URL.rstrip('/')}"
-        f"/#access_token={tokens.access_token}&refresh_token={tokens.refresh_token or ''}"
-    )
+    tokens, is_mobile = await service.handle_oauth_callback(provider, code, state)
+    if is_mobile:
+        dest = (
+            f"oasis://auth"
+            f"#access_token={tokens.access_token}&refresh_token={tokens.refresh_token or ''}"
+        )
+    else:
+        dest = (
+            f"{settings.FRONTEND_URL.rstrip('/')}"
+            f"/#access_token={tokens.access_token}&refresh_token={tokens.refresh_token or ''}"
+        )
     return RedirectResponse(url=dest, status_code=302)

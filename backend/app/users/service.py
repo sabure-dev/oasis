@@ -251,12 +251,23 @@ class UserService:
         await self.db.refresh(user)
         return user
 
-    async def request_magic_link(self, email: str, background_tasks: BackgroundTasks) -> dict:
+    async def request_magic_link(
+        self,
+        email: str,
+        background_tasks: BackgroundTasks,
+        mobile: bool = False,
+    ) -> dict:
         clean_email = email.strip().lower()
         token = secrets.token_urlsafe(32)
         await redis_client.set(f"magic_link:{token}", clean_email, ex=900)
-        base_url = settings.FRONTEND_URL.rstrip("/")
-        link = f"{base_url}/#magic_token={token}"
+        if mobile:
+            link = (
+                f"{settings.BACKEND_PUBLIC_URL.rstrip('/')}"
+                f"/api/v1/auth/magic-link/open?token={token}"
+            )
+        else:
+            base_url = settings.FRONTEND_URL.rstrip("/")
+            link = f"{base_url}/#magic_token={token}"
 
         smtp_ready = is_email_configured()
         if smtp_ready:
@@ -348,15 +359,16 @@ class UserService:
             "refresh_token": tokens.refresh_token,
         }
 
-    async def start_oauth(self, provider: str) -> str:
+    async def start_oauth(self, provider: str, mobile: bool = False) -> str:
         provider = provider.lower()
         state = secrets.token_urlsafe(24)
         callback = f"{settings.BACKEND_PUBLIC_URL.rstrip('/')}/api/v1/auth/oauth/{provider}/callback"
+        state_payload = json.dumps({"provider": provider, "mobile": mobile})
 
         if provider == "google":
             if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
                 raise InvalidCredentials("Google OAuth is not configured on this server")
-            await redis_client.set(f"oauth_state:{state}", provider, ex=600)
+            await redis_client.set(f"oauth_state:{state}", state_payload, ex=600)
             params = urlencode({
                 "client_id": settings.GOOGLE_CLIENT_ID,
                 "redirect_uri": callback,
@@ -370,7 +382,7 @@ class UserService:
         if provider == "github":
             if not settings.GITHUB_CLIENT_ID or not settings.GITHUB_CLIENT_SECRET:
                 raise InvalidCredentials("GitHub OAuth is not configured on this server")
-            await redis_client.set(f"oauth_state:{state}", provider, ex=600)
+            await redis_client.set(f"oauth_state:{state}", state_payload, ex=600)
             params = urlencode({
                 "client_id": settings.GITHUB_CLIENT_ID,
                 "redirect_uri": callback,
@@ -381,10 +393,21 @@ class UserService:
 
         raise InvalidCredentials(f"Unsupported OAuth provider: {provider}")
 
-    async def handle_oauth_callback(self, provider: str, code: str, state: str) -> TokenResponse:
+    async def handle_oauth_callback(self, provider: str, code: str, state: str) -> tuple[TokenResponse, bool]:
         provider = provider.lower()
-        saved_provider = await redis_client.get(f"oauth_state:{state}")
-        if not saved_provider or saved_provider != provider:
+        raw_state = await redis_client.get(f"oauth_state:{state}")
+        if not raw_state:
+            raise InvalidToken("Invalid or expired OAuth state")
+        is_mobile = False
+        saved_provider = raw_state
+        if raw_state.startswith("{"):
+            try:
+                parsed = json.loads(raw_state)
+                saved_provider = parsed.get("provider", "")
+                is_mobile = bool(parsed.get("mobile", False))
+            except Exception:
+                raise InvalidToken("Invalid or expired OAuth state")
+        if saved_provider != provider:
             raise InvalidToken("Invalid or expired OAuth state")
         await redis_client.delete(f"oauth_state:{state}")
 
@@ -415,7 +438,7 @@ class UserService:
                     if not email:
                         raise InvalidCredentials("Google account did not return an email")
                 user = await self._find_or_create_verified_user(email, name)
-                return self._generate_tokens(user.id)
+                return self._generate_tokens(user.id), is_mobile
 
             if provider == "github":
                 async with session.post(
@@ -448,6 +471,6 @@ class UserService:
                 if not email:
                     raise InvalidCredentials("GitHub account did not return a verified email")
                 user = await self._find_or_create_verified_user(email, username)
-                return self._generate_tokens(user.id)
+                return self._generate_tokens(user.id), is_mobile
 
         raise InvalidCredentials(f"Unsupported OAuth provider: {provider}")

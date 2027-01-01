@@ -57,7 +57,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final url = await ApiService.instance.getOAuthStartUrl(provider);
       if (url.isNotEmpty) {
-        openExternalUrl(url);
+        await openExternalUrl(url);
       }
     } catch (e) {
       if (!mounted) return;
