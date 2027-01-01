@@ -6,8 +6,8 @@ Future<String> getInstalledVersionLabel() async => 'Web';
 
 Future<AppUpdateInfo?> checkForAppUpdate() async => null;
 
-Future<bool> downloadAndInstallApk(
+Future<AppUpdateResult> downloadAndInstallApk(
   AppUpdateInfo info, {
   required void Function(double progress) onProgress,
 }) async =>
-    false;
+    const AppUpdateResult(ok: false, error: 'Unsupported platform');

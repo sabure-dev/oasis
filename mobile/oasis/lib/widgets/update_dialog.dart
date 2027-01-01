@@ -46,19 +46,20 @@ class _OasisUpdateDialogState extends State<OasisUpdateDialog> {
       _progress = 0.0;
       _error = null;
     });
-    final ok = await downloadAndInstallApk(
+    final result = await downloadAndInstallApk(
       widget.info,
       onProgress: (p) {
         if (mounted) setState(() => _progress = p);
       },
     );
     if (!mounted) return;
-    if (ok) {
+    if (result.ok) {
       Navigator.pop(context);
     } else {
       setState(() {
         _downloading = false;
-        _error = 'Download failed or install was cancelled. Please try again.';
+        _error = result.error ??
+            'Download failed or install was cancelled. Please try again.';
       });
     }
   }

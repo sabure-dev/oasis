@@ -21,6 +21,9 @@ class AudioPlayerHandler extends BaseAudioHandler {
   void Function()? onToggleFavoriteCallback;
   bool _isFavorite = false;
   double _playbackRate = 1.0;
+  int _loadSeq = 0;
+  bool _isLoadingSource = false;
+  Duration _lastPosition = Duration.zero;
 
   void setFavoriteState(bool isFav) {
     if (_isFavorite == isFav) return;
@@ -31,34 +34,20 @@ class AudioPlayerHandler extends BaseAudioHandler {
         oldItem.copyWith(rating: Rating.newHeartRating(isFav)),
       );
     }
-    _broadcastState();
+    unawaited(_broadcastState());
   }
 
   AudioPlayerHandler() {
     if (!kIsWeb) {
-      unawaited(
-        _player.setAudioContext(
-          AudioContext(
-            android: const AudioContextAndroid(
-              isSpeakerphoneOn: false,
-              stayAwake: true,
-              contentType: AndroidContentType.music,
-              usageType: AndroidUsageType.media,
-              audioFocus: AndroidAudioFocus.gain,
-            ),
-            iOS: AudioContextIOS(
-              category: AVAudioSessionCategory.playback,
-            ),
-          ),
-        ),
-      );
+      unawaited(_configureNativePlayer());
     }
     _player.onPlayerStateChanged.listen((_) {
-      _broadcastState();
+      unawaited(_broadcastState());
     });
 
     _player.onPositionChanged.listen((position) {
-      _broadcastState(position: position);
+      _lastPosition = position;
+      unawaited(_broadcastState(position: position));
     });
 
     _player.onDurationChanged.listen((duration) {
@@ -69,6 +58,7 @@ class AudioPlayerHandler extends BaseAudioHandler {
     });
 
     _player.onPlayerComplete.listen((_) {
+      if (_isLoadingSource) return;
       playbackState.add(
         playbackState.value.copyWith(
           processingState: AudioProcessingState.completed,
@@ -77,6 +67,29 @@ class AudioPlayerHandler extends BaseAudioHandler {
       );
       onNextCallback?.call();
     });
+  }
+
+  Future<void> _configureNativePlayer() async {
+    try {
+      await _player.setReleaseMode(ReleaseMode.stop);
+      await _player.setPlayerMode(PlayerMode.mediaPlayer);
+      await _player.setAudioContext(
+        AudioContext(
+          android: const AudioContextAndroid(
+            isSpeakerphoneOn: false,
+            stayAwake: true,
+            contentType: AndroidContentType.music,
+            usageType: AndroidUsageType.media,
+            audioFocus: AndroidAudioFocus.gain,
+          ),
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.playback,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Native player config warning: $e');
+    }
   }
 
   AudioProcessingState _mapState(PlayerState state) {
@@ -93,9 +106,15 @@ class AudioPlayerHandler extends BaseAudioHandler {
   }
 
   Future<void> _broadcastState({Duration? position}) async {
-    final currentPos =
-        position ?? await _player.getCurrentPosition() ?? Duration.zero;
-    final playing = _player.state == PlayerState.playing;
+    Duration currentPos = position ?? _lastPosition;
+    if (position == null && !_isLoadingSource) {
+      try {
+        currentPos = await _player.getCurrentPosition() ?? _lastPosition;
+        _lastPosition = currentPos;
+      } catch (_) {}
+    }
+    final state = _player.state;
+    final playing = state == PlayerState.playing;
     final likeControl = MediaControl.custom(
       androidIcon:
           _isFavorite ? 'drawable/ic_heart_filled' : 'drawable/ic_heart_outline',
@@ -124,7 +143,9 @@ class AudioPlayerHandler extends BaseAudioHandler {
           MediaAction.setRating,
         },
         androidCompactActionIndices: const [0, 1, 2],
-        processingState: _mapState(_player.state),
+        processingState: _isLoadingSource
+            ? AudioProcessingState.loading
+            : _mapState(state),
         playing: playing,
         updatePosition: currentPos,
         bufferedPosition: Duration.zero,
@@ -222,34 +243,62 @@ class AudioPlayerHandler extends BaseAudioHandler {
   }
 
   Future<void> setSourceUrl(String url) async {
-    final target = await _resolveRedirectUrl(url);
-    final mime = _guessMimeType(target);
-    if (!kIsWeb) {
-      await _player.stop();
-      await _player.setReleaseMode(ReleaseMode.stop);
-      await _player.setPlayerMode(PlayerMode.mediaPlayer);
+    final seq = ++_loadSeq;
+    _isLoadingSource = true;
+    _lastPosition = Duration.zero;
+    try {
+      final target = await _resolveRedirectUrl(url);
+      if (seq != _loadSeq) return;
+      final mime = _guessMimeType(target);
+      await _player.setSource(UrlSource(target, mimeType: mime));
+    } finally {
+      if (seq == _loadSeq) _isLoadingSource = false;
     }
-    await _player.setSource(UrlSource(target, mimeType: mime));
   }
 
-  /// Resolves redirects and starts playback directly on Android to avoid
-  /// the 30s `setSourceUrl` prepare timeout bug on chunked/302 streams.
+  /// Resolves redirects and starts playback directly on Android with request
+  /// serialization so rapid next/previous taps never race native MediaPlayer.
   Future<void> playUrl(String url) async {
-    final target = await _resolveRedirectUrl(url);
-    final mime = _guessMimeType(target);
-    if (kIsWeb) {
-      await _player.setSource(UrlSource(target, mimeType: mime));
-      await _player.resume();
-      return;
+    final seq = ++_loadSeq;
+    _isLoadingSource = true;
+    _lastPosition = Duration.zero;
+    try {
+      if (!kIsWeb) {
+        try {
+          await _player.stop();
+        } catch (_) {}
+      }
+      final target = await _resolveRedirectUrl(url);
+      if (seq != _loadSeq) return;
+      final mime = _guessMimeType(target);
+      if (kIsWeb) {
+        await _player.setSource(UrlSource(target, mimeType: mime));
+        if (seq != _loadSeq) return;
+        await _player.resume();
+        return;
+      }
+      await _player.play(UrlSource(target, mimeType: mime));
+    } finally {
+      if (seq == _loadSeq) {
+        _isLoadingSource = false;
+        unawaited(_broadcastState());
+      }
     }
-    await _player.stop();
-    await _player.setReleaseMode(ReleaseMode.stop);
-    await _player.setPlayerMode(PlayerMode.mediaPlayer);
-    await _player.play(UrlSource(target, mimeType: mime));
   }
 
   Future<void> setSourceDeviceFile(String path) async {
-    await _player.setSourceDeviceFile(path);
+    final seq = ++_loadSeq;
+    _isLoadingSource = true;
+    _lastPosition = Duration.zero;
+    try {
+      try {
+        await _player.stop();
+      } catch (_) {}
+      if (seq != _loadSeq) return;
+      await _player.setSourceDeviceFile(path);
+    } finally {
+      if (seq == _loadSeq) _isLoadingSource = false;
+    }
   }
 
   Future<void> setVolume(double volume) async {

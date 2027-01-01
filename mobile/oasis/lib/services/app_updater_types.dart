@@ -1,3 +1,10 @@
+class AppUpdateResult {
+  final bool ok;
+  final String? error;
+
+  const AppUpdateResult({required this.ok, this.error});
+}
+
 class AppUpdateInfo {
   final String version;
   final String currentVersion;

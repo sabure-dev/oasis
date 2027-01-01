@@ -67,13 +67,21 @@ Future<AppUpdateInfo?> checkForAppUpdate() async {
   }
 }
 
-Future<bool> downloadAndInstallApk(
+Future<AppUpdateResult> downloadAndInstallApk(
   AppUpdateInfo info, {
   required void Function(double progress) onProgress,
 }) async {
-  if (!Platform.isAndroid) return false;
+  if (!Platform.isAndroid) {
+    return const AppUpdateResult(ok: false, error: 'Android only');
+  }
   try {
-    final dir = await getTemporaryDirectory();
+    Directory dir;
+    final extDirs = await getExternalCacheDirectories();
+    if (extDirs != null && extDirs.isNotEmpty) {
+      dir = extDirs.first;
+    } else {
+      dir = await getTemporaryDirectory();
+    }
     final safeVer = info.version.replaceAll(RegExp(r'[^a-zA-Z0-9._+-]'), '_');
     final filePath = '${dir.path}/oasis_$safeVer.apk';
     final file = File(filePath);
@@ -82,6 +90,12 @@ Future<bool> downloadAndInstallApk(
     await _updateDio.download(
       info.apkUrl,
       filePath,
+      options: Options(
+        followRedirects: true,
+        maxRedirects: 8,
+        receiveTimeout: const Duration(minutes: 5),
+        headers: const {'Accept': 'application/octet-stream'},
+      ),
       onReceiveProgress: (received, total) {
         if (total > 0) {
           onProgress((received / total).clamp(0.0, 1.0));
@@ -89,14 +103,39 @@ Future<bool> downloadAndInstallApk(
       },
     );
 
+    if (!await file.exists() || await file.length() < 1024 * 1024) {
+      return const AppUpdateResult(
+        ok: false,
+        error: 'Downloaded APK file looks incomplete. Please retry.',
+      );
+    }
+
     onProgress(1.0);
     final result = await OpenFilex.open(
       filePath,
       type: 'application/vnd.android.package-archive',
     );
-    return result.type == ResultType.done;
+    if (result.type == ResultType.done) {
+      return const AppUpdateResult(ok: true);
+    }
+    if (result.type == ResultType.permissionDenied) {
+      return const AppUpdateResult(
+        ok: false,
+        error:
+            'Allow "Install unknown apps" for Oasis in Android settings, then try again.',
+      );
+    }
+    return AppUpdateResult(
+      ok: false,
+      error: result.message.isNotEmpty
+          ? 'Installer error: ${result.message}'
+          : 'Could not launch Android package installer.',
+    );
   } catch (e) {
     debugPrint('APK download/install failed: $e');
-    return false;
+    return AppUpdateResult(
+      ok: false,
+      error: 'Download failed: ${e.toString().replaceFirst('Exception: ', '')}',
+    );
   }
 }
