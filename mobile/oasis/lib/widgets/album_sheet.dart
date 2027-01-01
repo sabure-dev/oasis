@@ -387,39 +387,79 @@ class _AlbumTracklistSheetState extends State<AlbumTracklistSheet> {
                                                   player.isFavorite(track),
                                               onPressed: () =>
                                                   player.toggleFavorite(track),
-                                              size: 20,
+                                              size: 19,
                                             ),
-                                            IconButton(
-                                              tooltip: 'Play next',
+                                            PopupMenuButton<String>(
+                                              tooltip: 'More',
                                               icon: Icon(
-                                                Icons.playlist_play_rounded,
+                                                Icons.more_vert_rounded,
                                                 color: p.textTertiary,
-                                                size: 20,
+                                                size: 19,
                                               ),
-                                              onPressed: () {
-                                                player.playNextInQueue(track);
-                                                ScaffoldMessenger.of(context)
-                                                    .showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      'Queued "${track.title}" next',
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                            IconButton(
-                                              tooltip: 'Add to playlist',
-                                              icon: Icon(
-                                                Icons.playlist_add_rounded,
-                                                color: p.textSecondary,
-                                                size: 20,
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(
+                                                minWidth: 32,
+                                                minHeight: 32,
                                               ),
-                                              onPressed: () =>
+                                              color: p.surface,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                              ),
+                                              onSelected: (value) {
+                                                if (value == 'next') {
+                                                  player.playNextInQueue(track);
+                                                  ScaffoldMessenger.of(context)
+                                                    ..clearSnackBars()
+                                                    ..showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          'Queued "${track.title}" next',
+                                                        ),
+                                                      ),
+                                                    );
+                                                } else if (value ==
+                                                    'playlist') {
                                                   _showAddToPlaylistDialog(
-                                                context,
-                                                track,
-                                              ),
+                                                    context,
+                                                    track,
+                                                  );
+                                                }
+                                              },
+                                              itemBuilder: (_) => [
+                                                PopupMenuItem(
+                                                  value: 'next',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(
+                                                        Icons
+                                                            .playlist_play_rounded,
+                                                        size: 19,
+                                                        color: p.textPrimary,
+                                                      ),
+                                                      const SizedBox(width: 10),
+                                                      const Text('Play next'),
+                                                    ],
+                                                  ),
+                                                ),
+                                                PopupMenuItem(
+                                                  value: 'playlist',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(
+                                                        Icons
+                                                            .playlist_add_rounded,
+                                                        size: 19,
+                                                        color: p.textPrimary,
+                                                      ),
+                                                      const SizedBox(width: 10),
+                                                      const Text(
+                                                        'Add to playlist',
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ],
                                         ),

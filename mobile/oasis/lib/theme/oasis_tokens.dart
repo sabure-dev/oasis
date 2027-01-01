@@ -685,6 +685,11 @@ class AppleGlassSheet extends StatelessWidget {
         ? p.surface.withValues(alpha: 0.46)
         : Colors.white.withValues(alpha: 0.58);
 
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final resolvedPadding = (padding ?? EdgeInsets.zero)
+        .resolve(Directionality.of(context))
+        .add(EdgeInsets.only(bottom: bottomInset));
+
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       child: BackdropFilter(
@@ -694,7 +699,7 @@ class AppleGlassSheet extends StatelessWidget {
             color: fill,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           ),
-          padding: padding,
+          padding: resolvedPadding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

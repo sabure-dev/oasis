@@ -134,62 +134,74 @@ class _LibraryScreenState extends State<LibraryScreen> {
             children: [
               Consumer<PlayerProvider>(
                 builder: (context, player, _) {
-                  final actions = Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      if (supportsAudioFilePicker)
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: p.textPrimary,
-                            backgroundColor: p.surface,
-                            side: BorderSide(color: p.border),
+                  final showUpload =
+                      _tabIndex == 3 && supportsAudioFilePicker;
+                  final showNewPlaylist = _tabIndex == 0;
+                  final Widget? actionButton = showNewPlaylist
+                      ? FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: p.accent,
+                            foregroundColor: p.onAccent,
+                            visualDensity: VisualDensity.compact,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
-                              vertical: 10,
+                              vertical: 8,
                             ),
                             shape: RoundedRectangleBorder(
                               borderRadius:
                                   BorderRadius.circular(OasisRadii.pill),
                             ),
                           ),
-                          onPressed: _uploading
-                              ? null
-                              : () => _handleUpload(player),
-                          icon: _uploading
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.upload_file_rounded,
-                                  size: 18,
+                          onPressed: () => _showCreateDialog(context),
+                          icon: const Icon(Icons.add_rounded, size: 17),
+                          label: const Text(
+                            'New playlist',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        )
+                      : (showUpload
+                          ? OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: p.textPrimary,
+                                backgroundColor: p.surface,
+                                side: BorderSide(color: p.border),
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
                                 ),
-                          label: Text(_uploading ? 'Uploading...' : 'Upload'),
-                        ),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: p.accent,
-                          foregroundColor: p.onAccent,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(OasisRadii.pill),
-                          ),
-                        ),
-                        onPressed: () => _showCreateDialog(context),
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('New playlist'),
-                      ),
-                    ],
-                  );
+                                shape: RoundedRectangleBorder(
+                                  borderRadius:
+                                      BorderRadius.circular(OasisRadii.pill),
+                                ),
+                              ),
+                              onPressed: _uploading
+                                  ? null
+                                  : () => _handleUpload(player),
+                              icon: _uploading
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.upload_file_rounded,
+                                      size: 17,
+                                    ),
+                              label: Text(
+                                _uploading ? 'Uploading...' : 'Upload',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            )
+                          : null);
 
                   final segmentBar = SlidingSegmentBar(
                     labels: const [
@@ -211,8 +223,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             child: segmentBar,
                           ),
                         ),
-                        const SizedBox(width: 16),
-                        actions,
+                        if (actionButton != null) ...[
+                          const SizedBox(width: 16),
+                          actionButton,
+                        ],
                       ],
                     );
                   }
@@ -221,11 +235,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       segmentBar,
-                      const SizedBox(height: 14),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: actions,
-                      ),
+                      if (actionButton != null) ...[
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: actionButton,
+                        ),
+                      ],
                     ],
                   );
                 },
@@ -357,8 +373,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final tracks = player.uploadedTracks;
     if (tracks.isEmpty) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(32, 16, 32, 148),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -672,8 +688,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final p = context.oasis;
     if (items.isEmpty) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(32, 16, 32, 148),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

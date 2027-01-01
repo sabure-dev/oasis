@@ -617,13 +617,11 @@ class FullScreenPlayer extends StatefulWidget {
 
 class _FullScreenPlayerState extends State<FullScreenPlayer> {
   bool _isScrubbing = false;
-  bool _isVolumeExpanded = false;
   bool _showInlineQueue = false;
   bool _showLyrics = false;
   int _desktopRightTab = 0; // 0 = Lyrics, 1 = Up Next
   double _dragOffsetY = 0.0;
   bool _isDraggingDismiss = false;
-  final FocusNode _volumeAnchorFocus = FocusNode(debugLabel: 'volume_anchor');
 
   String _audioQualityLabel(Track track) {
     final name = (track.filename ?? '').toLowerCase();
@@ -635,20 +633,9 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
     return 'ARCHIVE · MP3';
   }
 
-  @override
-  void dispose() {
-    _volumeAnchorFocus.dispose();
-    super.dispose();
-  }
-
   void _setScrubbing(bool value) {
     if (_isScrubbing == value) return;
     setState(() => _isScrubbing = value);
-  }
-
-  void _setVolumeExpanded(bool value) {
-    if (_isVolumeExpanded == value) return;
-    setState(() => _isVolumeExpanded = value);
   }
 
   void _onDismissDragUpdate(DragUpdateDetails details) {
@@ -744,7 +731,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
               child: CallbackShortcuts(
                 bindings: {
                   const SingleActivator(LogicalKeyboardKey.escape): () {
-                    if (_isScrubbing || _isVolumeExpanded) return;
+                    if (_isScrubbing) return;
                     if (Navigator.canPop(context)) Navigator.pop(context);
                   },
                 },
@@ -808,14 +795,6 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                           child: Container(color: Colors.black),
                         ),
                       ),
-                      if (_isVolumeExpanded)
-                        Positioned.fill(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            onTap: () => _setVolumeExpanded(false),
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
                       SafeArea(
                         child: LayoutBuilder(
                           builder: (context, viewport) {
@@ -857,21 +836,28 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                       onVerticalDragCancel:
                                           _onDismissDragCancel,
                                       child: Padding(
-                                        padding: const EdgeInsets.only(top: 6),
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
+                                        padding: const EdgeInsets.fromLTRB(
+                                          8,
+                                          6,
+                                          8,
+                                          0,
+                                        ),
+                                        child: Stack(
+                                          alignment: Alignment.center,
                                           children: [
-                                            IconButton(
-                                              tooltip: 'Close player',
-                                              icon: const Icon(
-                                                Icons
-                                                    .keyboard_arrow_down_rounded,
-                                                color: Colors.white,
-                                                size: 32,
+                                            Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: IconButton(
+                                                tooltip: 'Close player',
+                                                icon: const Icon(
+                                                  Icons
+                                                      .keyboard_arrow_down_rounded,
+                                                  color: Colors.white,
+                                                  size: 32,
+                                                ),
+                                                onPressed: () =>
+                                                    Navigator.pop(context),
                                               ),
-                                              onPressed: () =>
-                                                  Navigator.pop(context),
                                             ),
                                             Semantics(
                                               button: true,
@@ -907,42 +893,22 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                                 ),
                                               ),
                                             ),
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                IconButton(
-                                                  tooltip: _showLyrics
-                                                      ? 'Hide lyrics'
-                                                      : 'Show lyrics',
-                                                  icon: Icon(
-                                                    Icons.lyrics_rounded,
-                                                    color: _showLyrics
-                                                        ? accentColor
-                                                        : Colors.white70,
-                                                    size: 22,
-                                                  ),
-                                                  onPressed: () => setState(() {
-                                                    _showLyrics = !_showLyrics;
-                                                    if (_showLyrics) {
-                                                      _showInlineQueue = false;
-                                                    }
-                                                  }),
+                                            Align(
+                                              alignment: Alignment.centerRight,
+                                              child: IconButton(
+                                                tooltip: 'Track options',
+                                                icon: const Icon(
+                                                  Icons.more_horiz_rounded,
+                                                  color: Colors.white,
+                                                  size: 24,
                                                 ),
-                                                IconButton(
-                                                  tooltip: 'Track options',
-                                                  icon: const Icon(
-                                                    Icons.more_horiz_rounded,
-                                                    color: Colors.white,
-                                                    size: 24,
-                                                  ),
-                                                  onPressed: () =>
-                                                      _showTrackOptionsSheet(
-                                                    context,
-                                                    player,
-                                                    track,
-                                                  ),
+                                                onPressed: () =>
+                                                    _showTrackOptionsSheet(
+                                                  context,
+                                                  player,
+                                                  track,
                                                 ),
-                                              ],
+                                              ),
                                             ),
                                           ],
                                         ),
@@ -1071,11 +1037,15 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                               )
                                             : Padding(
                                             key: const ValueKey('hero_artwork'),
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 34,
-                                              vertical: 14,
+                                            padding: const EdgeInsets.fromLTRB(
+                                              24,
+                                              12,
+                                              24,
+                                              16,
                                             ),
-                                            child: Center(
+                                            child: Align(
+                                              alignment:
+                                                  const Alignment(0, 0.35),
                                               child: GestureDetector(
                                                 onVerticalDragUpdate:
                                                     _onDismissDragUpdate,
@@ -1160,8 +1130,8 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                                               .easeOutCubic,
                                                           constraints:
                                                               const BoxConstraints(
-                                                            maxWidth: 360,
-                                                            maxHeight: 360,
+                                                            maxWidth: 400,
+                                                            maxHeight: 400,
                                                           ),
                                                           decoration:
                                                               BoxDecoration(
@@ -1220,7 +1190,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                                                     OasisArtwork(
                                                                   url:
                                                                       resolvedCover,
-                                                                  size: 360,
+                                                                  size: 400,
                                                                   radius: 22,
                                                                   fallbackColor:
                                                                       accentColor,
@@ -1404,7 +1374,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                       ),
                                     ),
                                   ),
-                                const SizedBox(height: 14),
+                                const SizedBox(height: 8),
                                 // Anchored timeline (SoundCloud 1365151233)
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
@@ -1431,98 +1401,81 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                     },
                                   ),
                                 ),
-                                const SizedBox(height: 12),
-                                // Transport controls with morphing play/pause button
+                                const SizedBox(height: 10),
+                                // Transport controls (symmetric 5-button row)
                                 IgnorePointer(
                                   ignoring: _isScrubbing,
                                   child: AnimatedOpacity(
                                     duration: fadeDuration,
                                     opacity: _isScrubbing ? 0.14 : 1.0,
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceEvenly,
-                                      children: [
-                                        IconButton(
-                                          tooltip: player.isShuffle
-                                              ? 'Shuffle on'
-                                              : 'Shuffle off',
-                                          icon: Icon(
-                                            Icons.shuffle_rounded,
-                                            color: player.isShuffle
-                                                ? Colors.white
-                                                : Colors.white54,
-                                            size: 24,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 20,
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          IconButton(
+                                            tooltip: player.isShuffle
+                                                ? 'Shuffle on'
+                                                : 'Shuffle off',
+                                            icon: Icon(
+                                              Icons.shuffle_rounded,
+                                              color: player.isShuffle
+                                                  ? accentColor
+                                                  : Colors.white54,
+                                              size: 24,
+                                            ),
+                                            onPressed: player.toggleShuffle,
                                           ),
-                                          onPressed: player.toggleShuffle,
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Previous track',
-                                          iconSize: 38,
-                                          icon: const Icon(
-                                            Icons.skip_previous_rounded,
-                                            color: Colors.white,
+                                          IconButton(
+                                            tooltip: 'Previous track',
+                                            iconSize: 40,
+                                            icon: const Icon(
+                                              Icons.skip_previous_rounded,
+                                              color: Colors.white,
+                                            ),
+                                            onPressed: player.playPrevious,
                                           ),
-                                          onPressed: player.playPrevious,
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Back 10 seconds',
-                                          icon: const Icon(
-                                            Icons.replay_10_rounded,
-                                            color: Colors.white70,
-                                            size: 24,
+                                          AnimatedMorphPlayPauseButton(
+                                            isPlaying: player.isPlaying,
+                                            isBuffering: player.isBuffering,
+                                            onPressed: () => player.isPlaying
+                                                ? player.pause()
+                                                : player.resume(),
                                           ),
-                                          onPressed: () => player.skipBy(
-                                            const Duration(seconds: -10),
+                                          IconButton(
+                                            tooltip: 'Next track',
+                                            iconSize: 40,
+                                            icon: const Icon(
+                                              Icons.skip_next_rounded,
+                                              color: Colors.white,
+                                            ),
+                                            onPressed: () => player.playNext(),
                                           ),
-                                        ),
-                                        AnimatedMorphPlayPauseButton(
-                                          isPlaying: player.isPlaying,
-                                          isBuffering: player.isBuffering,
-                                          onPressed: () => player.isPlaying
-                                              ? player.pause()
-                                              : player.resume(),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Forward 10 seconds',
-                                          icon: const Icon(
-                                            Icons.forward_10_rounded,
-                                            color: Colors.white70,
-                                            size: 24,
+                                          IconButton(
+                                            tooltip:
+                                                'Repeat: ${player.loopMode.name}',
+                                            icon: Icon(
+                                              player.loopMode == LoopMode.one
+                                                  ? Icons.repeat_one_rounded
+                                                  : Icons.repeat_rounded,
+                                              color:
+                                                  player.loopMode == LoopMode.off
+                                                      ? Colors.white54
+                                                      : accentColor,
+                                              size: 24,
+                                            ),
+                                            onPressed: player.cycleLoopMode,
                                           ),
-                                          onPressed: () => player.skipBy(
-                                            const Duration(seconds: 10),
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Next track',
-                                          iconSize: 38,
-                                          icon: const Icon(
-                                            Icons.skip_next_rounded,
-                                            color: Colors.white,
-                                          ),
-                                          onPressed: () => player.playNext(),
-                                        ),
-                                        IconButton(
-                                          tooltip:
-                                              'Repeat: ${player.loopMode.name}',
-                                          icon: Icon(
-                                            player.loopMode == LoopMode.one
-                                                ? Icons.repeat_one_rounded
-                                                : Icons.repeat_rounded,
-                                            color:
-                                                player.loopMode == LoopMode.off
-                                                    ? Colors.white54
-                                                    : Colors.white,
-                                            size: 24,
-                                          ),
-                                          onPressed: player.cycleLoopMode,
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 14),
-                                // Bottom utility row: Download, Speed (Spotify 1868520227), Playlist, Volume slot
+                                const SizedBox(height: 12),
+                                // Clean bottom row: Lyrics, Download, Add to playlist, Queue
                                 IgnorePointer(
                                   ignoring: _isScrubbing,
                                   child: AnimatedOpacity(
@@ -1532,246 +1485,122 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 28.0,
                                       ),
-                                      child: SizedBox(
-                                        height: 52,
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            if (isDownloading)
-                                              Padding(
-                                                padding:
-                                                    const EdgeInsets.all(12),
-                                                child: SizedBox(
-                                                  width: 22,
-                                                  height: 22,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                    value: progress,
-                                                    strokeWidth: 2.5,
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
-                                              )
-                                            else
-                                              IconButton(
-                                                tooltip: isDownloaded
-                                                    ? 'Remove download'
-                                                    : 'Download offline',
-                                                icon: Icon(
-                                                  isDownloaded
-                                                      ? Icons
-                                                          .download_done_rounded
-                                                      : Icons.download_rounded,
-                                                  color: isDownloaded
-                                                      ? Colors.greenAccent
-                                                      : Colors.white70,
-                                                ),
-                                                onPressed: () async {
-                                                  if (isDownloaded) {
-                                                    await player
-                                                        .removeDownload(track);
-                                                  } else {
-                                                    final ok = await player
-                                                        .downloadTrack(track);
-                                                    if (context.mounted) {
-                                                      ScaffoldMessenger.of(
-                                                        context,
-                                                      ).showSnackBar(
-                                                        SnackBar(
-                                                          content: Text(
-                                                            ok
-                                                                ? 'Saved for offline listening'
-                                                                : (player
-                                                                        .lastError ??
-                                                                    'Download failed'),
-                                                          ),
-                                                        ),
-                                                      );
-                                                    }
-                                                  }
-                                                },
-                                              ),
-                                            Semantics(
-                                              button: true,
-                                              label:
-                                                  'Playback speed $rateLabel',
-                                              child: Material(
-                                                color: rateModified
-                                                    ? accentColor.withValues(
-                                                        alpha: 0.25,
-                                                      )
-                                                    : Colors.white.withValues(
-                                                        alpha: 0.12,
-                                                      ),
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                                child: InkWell(
-                                                  key: const Key(
-                                                    'playback_speed_button',
-                                                  ),
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                    999,
-                                                  ),
-                                                  onTap: () =>
-                                                      _showPlaybackSpeedSheet(
-                                                    context,
-                                                    player,
-                                                  ),
-                                                  child: Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 14,
-                                                      vertical: 8,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                        999,
-                                                      ),
-                                                      border: Border.all(
-                                                        color: rateModified
-                                                            ? accentColor
-                                                            : Colors.white24,
-                                                      ),
-                                                    ),
-                                                    child: Text(
-                                                      rateLabel,
-                                                      style: TextStyle(
-                                                        color: rateModified
-                                                            ? Colors.white
-                                                            : Colors.white70,
-                                                        fontSize: 13,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        fontFeatures: const [
-                                                          FontFeature
-                                                              .tabularFigures(),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          IconButton(
+                                            tooltip: _showLyrics
+                                                ? 'Hide lyrics'
+                                                : 'Show lyrics',
+                                            icon: Icon(
+                                              Icons.lyrics_rounded,
+                                              color: _showLyrics
+                                                  ? accentColor
+                                                  : Colors.white70,
+                                              size: 23,
                                             ),
-                                            IconButton(
-                                              tooltip: player.isSleepTimerActive
-                                                  ? 'Sleep timer active'
-                                                  : 'Sleep timer',
-                                              icon: player.isSleepTimerActive
-                                                  ? Container(
-                                                      padding: const EdgeInsets
-                                                          .symmetric(
-                                                        horizontal: 6,
-                                                        vertical: 3,
-                                                      ),
-                                                      decoration: BoxDecoration(
-                                                        color: accentColor
-                                                            .withValues(
-                                                          alpha: 0.28,
-                                                        ),
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(999),
-                                                        border: Border.all(
-                                                          color: accentColor,
-                                                        ),
-                                                      ),
-                                                      child: Text(
-                                                        player.sleepAtTrackEnd
-                                                            ? 'END'
-                                                            : _formatSleepRemaining(
-                                                                player
-                                                                    .sleepRemaining!,
-                                                              ),
-                                                        style: const TextStyle(
-                                                          color: Colors.white,
-                                                          fontSize: 10,
-                                                          fontWeight:
-                                                              FontWeight.w700,
-                                                          fontFeatures: [
-                                                            FontFeature
-                                                                .tabularFigures(),
-                                                          ],
-                                                        ),
-                                                      ),
-                                                    )
-                                                  : const Icon(
-                                                      Icons.bedtime_outlined,
-                                                      color: Colors.white70,
-                                                      size: 22,
-                                                    ),
-                                              onPressed: () =>
-                                                  _showSleepTimerSheet(
-                                                context,
-                                                player,
+                                            onPressed: () => setState(() {
+                                              _showLyrics = !_showLyrics;
+                                              if (_showLyrics) {
+                                                _showInlineQueue = false;
+                                              }
+                                            }),
+                                          ),
+                                          if (isDownloading)
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.all(12),
+                                              child: SizedBox(
+                                                width: 22,
+                                                height: 22,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  value: progress,
+                                                  strokeWidth: 2.5,
+                                                  color: Colors.white,
+                                                ),
                                               ),
-                                            ),
+                                            )
+                                          else
                                             IconButton(
-                                              tooltip: _showInlineQueue
-                                                  ? 'Show artwork'
-                                                  : 'Up next queue',
+                                              tooltip: isDownloaded
+                                                  ? 'Remove download'
+                                                  : 'Download offline',
                                               icon: Icon(
-                                                Icons.queue_music_rounded,
-                                                color: _showInlineQueue
-                                                    ? accentColor
+                                                isDownloaded
+                                                    ? Icons
+                                                        .download_done_rounded
+                                                    : Icons.download_rounded,
+                                                color: isDownloaded
+                                                    ? Colors.greenAccent
                                                     : Colors.white70,
                                                 size: 24,
                                               ),
-                                              onPressed: () => setState(() {
-                                                _showInlineQueue =
-                                                    !_showInlineQueue;
-                                                if (_showInlineQueue) {
-                                                  _showLyrics = false;
+                                              onPressed: () async {
+                                                if (isDownloaded) {
+                                                  await player
+                                                      .removeDownload(track);
+                                                } else {
+                                                  final ok = await player
+                                                      .downloadTrack(track);
+                                                  if (context.mounted) {
+                                                    ScaffoldMessenger.of(
+                                                      context,
+                                                    ).showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          ok
+                                                              ? 'Saved for offline listening'
+                                                              : (player
+                                                                      .lastError ??
+                                                                  'Download failed'),
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }
                                                 }
-                                              }),
+                                              },
                                             ),
-                                            IconButton(
-                                              tooltip: 'Add to playlist',
-                                              icon: const Icon(
-                                                Icons.playlist_add_rounded,
-                                                color: Colors.white70,
-                                                size: 26,
-                                              ),
-                                              onPressed: () =>
-                                                  _showAddToPlaylistDialog(
-                                                context,
-                                                track,
-                                              ),
+                                          IconButton(
+                                            tooltip: 'Add to playlist',
+                                            icon: const Icon(
+                                              Icons.playlist_add_rounded,
+                                              color: Colors.white70,
+                                              size: 25,
                                             ),
-                                            // Exact 44px bottom-right anchor slot for MorphVolumeControl
-                                            const SizedBox(
-                                              width: 44,
-                                              height: 44,
+                                            onPressed: () =>
+                                                _showAddToPlaylistDialog(
+                                              context,
+                                              track,
                                             ),
-                                          ],
-                                        ),
+                                          ),
+                                          IconButton(
+                                            tooltip: _showInlineQueue
+                                                ? 'Show artwork'
+                                                : 'Up next queue',
+                                            icon: Icon(
+                                              Icons.queue_music_rounded,
+                                              color: _showInlineQueue
+                                                  ? accentColor
+                                                  : Colors.white70,
+                                              size: 24,
+                                            ),
+                                            onPressed: () => setState(() {
+                                              _showInlineQueue =
+                                                  !_showInlineQueue;
+                                              if (_showInlineQueue) {
+                                                _showLyrics = false;
+                                              }
+                                            }),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 20),
+                                const SizedBox(height: 16),
                                   ],
-                                ),
-                                // Morphing volume control locked to the bottom-right slot inside the 520px column
-                                Positioned(
-                                  right: 28,
-                                  bottom: 24,
-                                  child: IgnorePointer(
-                                    ignoring: _isScrubbing,
-                                    child: AnimatedOpacity(
-                                      duration: fadeDuration,
-                                      opacity: _isScrubbing ? 0.12 : 1.0,
-                                      child: MorphVolumeControl(
-                                        volume: player.volume,
-                                        onVolumeChanged: player.setVolume,
-                                        expanded: _isVolumeExpanded,
-                                        onExpandedChanged: _setVolumeExpanded,
-                                        anchorFocusNode: _volumeAnchorFocus,
-                                      ),
-                                    ),
-                                  ),
                                 ),
                               ],
                             ),
@@ -2361,6 +2190,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
     final albumTitle = track.album.isNotEmpty ? track.album : track.title;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Consumer<PlayerProvider>(
         builder: (_, pp, __) {
@@ -2370,97 +2200,213 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
             title: albumTitle,
             artist: track.artist,
           );
+          final rateLabel =
+              '${pp.playbackRate.toStringAsFixed(pp.playbackRate == pp.playbackRate.roundToDouble() ? 1 : 2)}x';
+          final sleepLabel = !pp.isSleepTimerActive
+              ? 'Off'
+              : (pp.sleepAtTrackEnd
+                  ? 'End of track'
+                  : _formatSleepRemaining(pp.sleepRemaining!));
           return AppleGlassSheet(
             tintColor: p.accent,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 14),
-                ListTile(
-                  leading: Icon(
-                    artistSaved
-                        ? Icons.person_rounded
-                        : Icons.person_add_alt_rounded,
-                    color: artistSaved ? p.accent : p.textSecondary,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 12),
+                  // Inline volume control moved into options menu on mobile
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        Icon(
+                          pp.volume <= 0.01
+                              ? Icons.volume_off_rounded
+                              : (pp.volume < 0.5
+                                  ? Icons.volume_down_rounded
+                                  : Icons.volume_up_rounded),
+                          color: p.textSecondary,
+                          size: 20,
+                        ),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(ctx).copyWith(
+                              activeTrackColor: p.accent,
+                              inactiveTrackColor: p.border,
+                              thumbColor: p.accent,
+                              trackHeight: 3,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 7,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 16,
+                              ),
+                            ),
+                            child: Slider(
+                              value: pp.volume.clamp(0.0, 1.0),
+                              onChanged: pp.setVolume,
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 36,
+                          child: Text(
+                            '${(pp.volume * 100).round()}%',
+                            textAlign: TextAlign.end,
+                            style: OasisText.caption.copyWith(
+                              color: p.textSecondary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  title: Text(
-                    artistSaved ? 'Remove saved artist' : 'Save artist',
-                    style: TextStyle(color: p.textPrimary),
+                  Divider(color: p.border, height: 14),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(Icons.speed_rounded, color: p.textSecondary),
+                    title: Text(
+                      'Playback speed',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    trailing: Text(
+                      rateLabel,
+                      style: TextStyle(
+                        color: (pp.playbackRate - 1.0).abs() > 0.01
+                            ? p.accent
+                            : p.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showPlaybackSpeedSheet(context, pp);
+                    },
                   ),
-                  subtitle: Text(
-                    track.artist,
-                    style: TextStyle(color: p.textSecondary),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      pp.isSleepTimerActive
+                          ? Icons.bedtime_rounded
+                          : Icons.bedtime_outlined,
+                      color: pp.isSleepTimerActive ? p.accent : p.textSecondary,
+                    ),
+                    title: Text(
+                      'Sleep timer',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    trailing: Text(
+                      sleepLabel,
+                      style: TextStyle(
+                        color: pp.isSleepTimerActive
+                            ? p.accent
+                            : p.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showSleepTimerSheet(context, pp);
+                    },
                   ),
-                  onTap: () {
-                    pp.toggleSaveArtist(
-                      name: track.artist,
-                      coverUrl: track.albumCover,
-                      tracks: [track],
-                    );
-                    Navigator.pop(ctx);
-                  },
-                ),
-                ListTile(
-                  leading: Icon(
-                    albumSaved
-                        ? Icons.bookmark_rounded
-                        : Icons.bookmark_border_rounded,
-                    color: albumSaved ? p.accent : p.textSecondary,
+                  Divider(color: p.border, height: 12),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      artistSaved
+                          ? Icons.person_rounded
+                          : Icons.person_add_alt_rounded,
+                      color: artistSaved ? p.accent : p.textSecondary,
+                    ),
+                    title: Text(
+                      artistSaved ? 'Remove saved artist' : 'Save artist',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    subtitle: Text(
+                      track.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.textSecondary),
+                    ),
+                    onTap: () {
+                      pp.toggleSaveArtist(
+                        name: track.artist,
+                        coverUrl: track.albumCover,
+                        tracks: [track],
+                      );
+                      Navigator.pop(ctx);
+                    },
                   ),
-                  title: Text(
-                    albumSaved ? 'Remove saved album' : 'Save album',
-                    style: TextStyle(color: p.textPrimary),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      albumSaved
+                          ? Icons.bookmark_rounded
+                          : Icons.bookmark_border_rounded,
+                      color: albumSaved ? p.accent : p.textSecondary,
+                    ),
+                    title: Text(
+                      albumSaved ? 'Remove saved album' : 'Save album',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    subtitle: Text(
+                      albumTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.textSecondary),
+                    ),
+                    onTap: () {
+                      pp.toggleSaveAlbum(
+                        title: albumTitle,
+                        artist: track.artist,
+                        coverUrl: track.albumCover,
+                        identifier: track.identifier,
+                        tracks: [track],
+                      );
+                      Navigator.pop(ctx);
+                    },
                   ),
-                  subtitle: Text(
-                    albumTitle,
-                    style: TextStyle(color: p.textSecondary),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      Icons.playlist_add_rounded,
+                      color: p.textSecondary,
+                    ),
+                    title: Text(
+                      'Add to playlist',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showAddToPlaylistDialog(context, track);
+                    },
                   ),
-                  onTap: () {
-                    pp.toggleSaveAlbum(
-                      title: albumTitle,
-                      artist: track.artist,
-                      coverUrl: track.albumCover,
-                      identifier: track.identifier,
-                      tracks: [track],
-                    );
-                    Navigator.pop(ctx);
-                  },
-                ),
-                ListTile(
-                  leading: Icon(
-                    Icons.playlist_add_rounded,
-                    color: p.textSecondary,
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      Icons.copy_rounded,
+                      color: p.textSecondary,
+                    ),
+                    title: Text(
+                      'Copy track info',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    onTap: () {
+                      Clipboard.setData(
+                        ClipboardData(text: '${track.title} – ${track.artist}'),
+                      );
+                      Navigator.pop(ctx);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Copied track info')),
+                      );
+                    },
                   ),
-                  title: Text(
-                    'Add to playlist',
-                    style: TextStyle(color: p.textPrimary),
-                  ),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _showAddToPlaylistDialog(context, track);
-                  },
-                ),
-                ListTile(
-                  leading: Icon(
-                    Icons.copy_rounded,
-                    color: p.textSecondary,
-                  ),
-                  title: Text(
-                    'Copy track info',
-                    style: TextStyle(color: p.textPrimary),
-                  ),
-                  onTap: () {
-                    Clipboard.setData(
-                      ClipboardData(text: '${track.title} – ${track.artist}'),
-                    );
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Copied track info')),
-                    );
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },
@@ -3826,12 +3772,7 @@ void _showSleepTimerSheet(BuildContext context, PlayerProvider player) {
     builder: (ctx) => Consumer<PlayerProvider>(
       builder: (_, pp, __) => AppleGlassSheet(
         tintColor: p.accent,
-        padding: EdgeInsets.fromLTRB(
-          16,
-          0,
-          16,
-          20 + MediaQuery.paddingOf(context).bottom,
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

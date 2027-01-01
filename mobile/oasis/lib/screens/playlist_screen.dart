@@ -660,40 +660,89 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                                         trailing: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            IconButton(
-                                              tooltip: 'Play next',
+                                            PopupMenuButton<String>(
+                                              tooltip: 'More',
                                               icon: Icon(
-                                                Icons.playlist_play_rounded,
+                                                Icons.more_vert_rounded,
                                                 color: p.textTertiary,
-                                                size: 20,
+                                                size: 19,
                                               ),
-                                              onPressed: () {
-                                                player.playNextInQueue(track);
-                                                ScaffoldMessenger.of(context)
-                                                  ..clearSnackBars()
-                                                  ..showSnackBar(
-                                                    SnackBar(
-                                                      content: Text(
-                                                        'Queued "${track.title}" next',
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(
+                                                minWidth: 32,
+                                                minHeight: 32,
+                                              ),
+                                              color: p.surface,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                              ),
+                                              onSelected: (value) {
+                                                if (value == 'next') {
+                                                  player.playNextInQueue(track);
+                                                  ScaffoldMessenger.of(context)
+                                                    ..clearSnackBars()
+                                                    ..showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          'Queued "${track.title}" next',
+                                                        ),
                                                       ),
-                                                    ),
-                                                  );
+                                                    );
+                                                } else if (value == 'remove') {
+                                                  triggerRemove();
+                                                }
                                               },
-                                            ),
-                                            IconButton(
-                                              tooltip: 'Remove from playlist',
-                                              icon: Icon(
-                                                Icons.close_rounded,
-                                                color: p.textTertiary,
-                                                size: 18,
-                                              ),
-                                              onPressed: triggerRemove,
+                                              itemBuilder: (_) => [
+                                                PopupMenuItem(
+                                                  value: 'next',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(
+                                                        Icons
+                                                            .playlist_play_rounded,
+                                                        size: 19,
+                                                        color: p.textPrimary,
+                                                      ),
+                                                      const SizedBox(width: 10),
+                                                      const Text('Play next'),
+                                                    ],
+                                                  ),
+                                                ),
+                                                PopupMenuItem(
+                                                  value: 'remove',
+                                                  child: Row(
+                                                    children: [
+                                                      const Icon(
+                                                        Icons
+                                                            .remove_circle_outline_rounded,
+                                                        size: 18,
+                                                        color:
+                                                            OasisPalette.danger,
+                                                      ),
+                                                      const SizedBox(width: 10),
+                                                      Text(
+                                                        'Remove',
+                                                        style: TextStyle(
+                                                          color: OasisPalette
+                                                              .danger,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                             ReorderableDragStartListener(
                                               index: index,
                                               child: Padding(
                                                 padding:
-                                                    const EdgeInsets.all(6),
+                                                    const EdgeInsets.fromLTRB(
+                                                  2,
+                                                  6,
+                                                  4,
+                                                  6,
+                                                ),
                                                 child: Icon(
                                                   Icons.drag_handle_rounded,
                                                   color: p.textTertiary,

@@ -14,13 +14,21 @@ class DownloadsScreen extends StatefulWidget {
 }
 
 class _DownloadsScreenState extends State<DownloadsScreen> {
+  final TextEditingController _searchController = TextEditingController();
   List<Track> _tracks = [];
+  String _query = '';
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
     _loadDownloads();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadDownloads() async {
@@ -85,6 +93,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   Widget build(BuildContext context) {
     final p = context.oasis;
     final player = context.watch<PlayerProvider>();
+    final trimmed = _query.trim().toLowerCase();
+    final filtered = trimmed.isEmpty
+        ? _tracks
+        : _tracks.where((t) {
+            return t.title.toLowerCase().contains(trimmed) ||
+                t.artist.toLowerCase().contains(trimmed) ||
+                t.album.toLowerCase().contains(trimmed);
+          }).toList();
 
     return Scaffold(
       backgroundColor: p.background,
@@ -103,44 +119,134 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ? const Center(child: CircularProgressIndicator())
           : _tracks.isEmpty
               ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.offline_pin_outlined,
-                        size: 56,
-                        color: p.textTertiary,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'No downloads yet',
-                        style: OasisText.subtitle
-                            .copyWith(color: p.textSecondary),
-                      ),
-                    ],
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 120),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.offline_pin_outlined,
+                          size: 56,
+                          color: p.textTertiary,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'No downloads yet',
+                          style: OasisText.subtitle
+                              .copyWith(color: p.textSecondary),
+                        ),
+                      ],
+                    ),
                   ),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 120),
-                  itemCount: _tracks.length,
-                  itemBuilder: (context, index) {
-                    final track = _tracks[index];
-                    final isCurrent = player.currentTrack?.id == track.id;
-                    return TrackTile(
-                      track: track,
-                      isCurrent: isCurrent,
-                      isPlaying: isCurrent && player.isPlaying,
-                      onTap: () => player.play(track, playlist: _tracks),
-                      trailing: IconButton(
-                        tooltip: 'Remove download',
-                        icon: Icon(
-                          Icons.delete_outline_rounded,
-                          color: p.textSecondary,
+              : Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                      child: TextField(
+                        controller: _searchController,
+                        onChanged: (v) => setState(() => _query = v),
+                        style: TextStyle(color: p.textPrimary, fontSize: 14.5),
+                        decoration: InputDecoration(
+                          hintText: 'Search downloads...',
+                          hintStyle: TextStyle(
+                            color: p.textTertiary,
+                            fontSize: 14,
+                          ),
+                          prefixIcon: Icon(
+                            Icons.search_rounded,
+                            color: p.textSecondary,
+                            size: 20,
+                          ),
+                          suffixIcon: _query.isNotEmpty
+                              ? IconButton(
+                                  tooltip: 'Clear search',
+                                  icon: Icon(
+                                    Icons.close_rounded,
+                                    color: p.textTertiary,
+                                    size: 18,
+                                  ),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    setState(() => _query = '');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: p.surface,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 11,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.circular(OasisRadii.pill),
+                            borderSide: BorderSide(color: p.border),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.circular(OasisRadii.pill),
+                            borderSide: BorderSide(color: p.border),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.circular(OasisRadii.pill),
+                            borderSide: BorderSide(color: p.accent, width: 1.4),
+                          ),
                         ),
-                        onPressed: () => _deleteTrack(track),
                       ),
-                    );
-                  },
+                    ),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 120),
+                                child: Text(
+                                  'No matching downloads',
+                                  style: OasisText.subtitle
+                                      .copyWith(color: p.textSecondary),
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.fromLTRB(
+                                12,
+                                2,
+                                12,
+                                150,
+                              ),
+                              itemCount: filtered.length,
+                              itemBuilder: (context, index) {
+                                final track = filtered[index];
+                                final isCurrent =
+                                    player.currentTrack?.id == track.id;
+                                return TrackTile(
+                                  track: track,
+                                  isCurrent: isCurrent,
+                                  isPlaying: isCurrent && player.isPlaying,
+                                  onTap: () =>
+                                      player.play(track, playlist: filtered),
+                                  trailing: IconButton(
+                                    tooltip: 'Remove download',
+                                    constraints: const BoxConstraints(
+                                      minWidth: 34,
+                                      minHeight: 34,
+                                    ),
+                                    padding: const EdgeInsets.all(6),
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(
+                                      Icons.delete_outline_rounded,
+                                      color: p.textSecondary,
+                                      size: 20,
+                                    ),
+                                    onPressed: () => _deleteTrack(track),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
                 ),
     );
   }

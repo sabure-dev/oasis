@@ -761,13 +761,20 @@ class _ArtistSheetState extends State<ArtistSheet> {
                   AnimatedFavoriteButton(
                     isFavorite: player.isFavorite(track),
                     onPressed: () => player.toggleFavorite(track),
+                    size: 19,
                   ),
                   IconButton(
                     tooltip: 'Play next',
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    padding: const EdgeInsets.all(4),
+                    visualDensity: VisualDensity.compact,
                     icon: Icon(
                       Icons.playlist_play_rounded,
                       color: p.textTertiary,
-                      size: 20,
+                      size: 19,
                     ),
                     onPressed: () {
                       player.playNextInQueue(track);

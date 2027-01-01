@@ -412,12 +412,15 @@ class _SearchScreenState extends State<SearchScreen> {
             children: [
               IconButton(
                 tooltip: isSaved ? 'Remove saved album' : 'Save album',
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: const EdgeInsets.all(6),
+                visualDensity: VisualDensity.compact,
                 icon: Icon(
                   isSaved
                       ? Icons.bookmark_rounded
                       : Icons.bookmark_border_rounded,
                   color: isSaved ? p.accent : p.textTertiary,
-                  size: 20,
+                  size: 19,
                 ),
                 onPressed: () => player.toggleSaveAlbum(
                   title: item.title,
@@ -428,11 +431,14 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
               IconButton(
                 tooltip: 'Play first track',
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: const EdgeInsets.all(6),
+                visualDensity: VisualDensity.compact,
                 style: IconButton.styleFrom(
                   backgroundColor: p.surface,
                   foregroundColor: p.textPrimary,
                 ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                icon: const Icon(Icons.play_arrow_rounded, size: 19),
                 onPressed: () async {
                   await context.read<AuthProvider>().performSafeCall(() async {
                     await player.play(item);

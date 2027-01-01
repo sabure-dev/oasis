@@ -65,7 +65,7 @@ class _TrackTileState extends State<TrackTile> {
               ),
               child: Padding(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 child: Row(
                   children: [
                     if (widget.trackNumber != null)
@@ -122,7 +122,7 @@ class _TrackTileState extends State<TrackTile> {
                             : null,
                       ),
                     ),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 11),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -156,7 +156,7 @@ class _TrackTileState extends State<TrackTile> {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 4),
                     widget.trailing ??
                         Text(
                           widget.track.formattedDuration,
