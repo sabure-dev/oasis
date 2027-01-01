@@ -18,7 +18,7 @@ extension type _History(JSObject _) implements JSObject {
   external void replaceState(JSAny? data, JSString unused, JSString url);
 }
 
-void openExternalUrl(String url) {
+Future<void> openExternalUrl(String url) async {
   _window.location.href = url.toJS;
 }
 
