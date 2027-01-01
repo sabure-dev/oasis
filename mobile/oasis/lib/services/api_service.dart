@@ -296,15 +296,21 @@ class ApiService {
     try {
       final response = await _dio.get(
         '/auth/providers',
-        options: Options(extra: {'skipAuth': true}),
+        options: Options(
+          extra: {'skipAuth': true},
+          sendTimeout: const Duration(seconds: 25),
+          receiveTimeout: const Duration(seconds: 25),
+        ),
       );
       return Map<String, dynamic>.from(response.data as Map);
-    } on DioException {
+    } on DioException catch (e) {
+      debugPrint('getAuthProviders error: $e');
       return const {
         'google': false,
         'github': false,
         'magic_link': true,
         'qr': true,
+        'unreachable': true,
       };
     }
   }
@@ -369,6 +375,8 @@ class ApiService {
       return data;
     } on DioException {
       return const {'status': 'pending'};
+    } catch (e) {
+      return {'status': 'error', 'message': e.toString()};
     }
   }
 

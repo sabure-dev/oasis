@@ -213,7 +213,7 @@ class _AppShellState extends State<AppShell> {
   int _selectedIndex = 0;
   int _tabDirection = 1;
   Playlist? _openPlaylist;
-  bool _showRightPanel = true;
+  bool _showRightPanel = false;
   bool _volumeExpanded = false;
   final ValueNotifier<int> _libraryTab = ValueNotifier<int>(0);
   final ValueNotifier<String?> _searchQuery = ValueNotifier<String?>(null);
@@ -520,7 +520,10 @@ class _AppShellState extends State<AppShell> {
                                           : const Duration(milliseconds: 200),
                                   opacity:
                                       (canShowRight && _showRightPanel) ? 1 : 0,
-                                  child: const _NowPlayingRail(),
+                                  child: _NowPlayingRail(
+                                    onClose: () =>
+                                        setState(() => _showRightPanel = false),
+                                  ),
                                 ),
                               ),
                             ),
@@ -1053,7 +1056,9 @@ class _SidebarNavTile extends StatelessWidget {
 }
 
 class _NowPlayingRail extends StatelessWidget {
-  const _NowPlayingRail();
+  final VoidCallback? onClose;
+
+  const _NowPlayingRail({this.onClose});
 
   @override
   Widget build(BuildContext context) {
@@ -1069,42 +1074,95 @@ class _NowPlayingRail extends StatelessWidget {
         color: p.rail,
         border: Border(left: BorderSide(color: p.border)),
       ),
-      padding: const EdgeInsets.fromLTRB(18, 22, 18, 12),
+      padding: const EdgeInsets.fromLTRB(18, 16, 14, 12),
       child: current == null
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.headphones_rounded,
-                    size: 40,
-                    color: p.accent.withValues(alpha: 0.45),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Nothing playing',
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontWeight: FontWeight.w600,
+          ? Column(
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'QUEUE',
+                      style: OasisText.eyebrow.copyWith(color: p.textTertiary),
+                    ),
+                    const Spacer(),
+                    if (onClose != null)
+                      IconButton(
+                        tooltip: 'Close panel',
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: p.textTertiary,
+                        ),
+                        onPressed: onClose,
+                      ),
+                  ],
+                ),
+                Expanded(
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.headphones_rounded,
+                          size: 40,
+                          color: p.accent.withValues(alpha: 0.45),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Nothing playing',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Pick a mood or track to fill your queue.',
+                          textAlign: TextAlign.center,
+                          style:
+                              OasisText.caption.copyWith(color: p.textTertiary),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Pick a mood or track to fill your queue.',
-                    textAlign: TextAlign.center,
-                    style: OasisText.caption.copyWith(color: p.textTertiary),
-                  ),
-                ],
-              ),
+                ),
+              ],
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'NOW PLAYING',
-                  style: OasisText.eyebrow.copyWith(color: p.textTertiary),
+                Row(
+                  children: [
+                    Text(
+                      'NOW PLAYING',
+                      style: OasisText.eyebrow.copyWith(color: p.textTertiary),
+                    ),
+                    const Spacer(),
+                    if (onClose != null)
+                      IconButton(
+                        tooltip: 'Close panel',
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: p.textTertiary,
+                        ),
+                        onPressed: onClose,
+                      ),
+                  ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
                 GestureDetector(
                   onTap: () => Navigator.of(context).push(
                     FullScreenPlayer.route(),

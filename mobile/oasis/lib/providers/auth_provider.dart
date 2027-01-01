@@ -16,6 +16,7 @@ class AuthProvider extends ChangeNotifier {
   User? _currentUser;
   bool _isLoading = true;
   bool _isOffline = false;
+  String? _authError;
   StreamSubscription<Uri>? _linkSub;
   AppLinks? _appLinks;
 
@@ -23,6 +24,13 @@ class AuthProvider extends ChangeNotifier {
   User? get currentUser => _currentUser;
   bool get isLoading => _isLoading;
   bool get isOffline => _isOffline;
+  String? get authError => _authError;
+
+  void clearAuthError() {
+    if (_authError == null) return;
+    _authError = null;
+    notifyListeners();
+  }
 
   /// Allows entering the app with local library/downloads when backend is down.
   void continueOffline() {
@@ -61,27 +69,38 @@ class AuthProvider extends ChangeNotifier {
 
     if (access != null && access.isNotEmpty) {
       if (kIsWeb) clearUrlFragment();
-      await _apiService.saveExternalTokens(
-        accessToken: access,
-        refreshToken: refresh,
-      );
-      _isAuthenticated = true;
-      await _loadProfile();
-      _isLoading = false;
-      notifyListeners();
-      return true;
-    }
-    if (magicToken != null && magicToken.isNotEmpty) {
-      if (kIsWeb) clearUrlFragment();
       try {
-        await _apiService.verifyMagicLink(magicToken);
+        await _apiService.saveExternalTokens(
+          accessToken: access,
+          refreshToken: refresh,
+        );
+        _authError = null;
         _isAuthenticated = true;
         await _loadProfile();
         _isLoading = false;
         notifyListeners();
         return true;
       } catch (e) {
+        _authError = e.toString().replaceFirst('Exception: ', '');
+        debugPrint('OAuth token save failed: $e');
+        notifyListeners();
+        return false;
+      }
+    }
+    if (magicToken != null && magicToken.isNotEmpty) {
+      if (kIsWeb) clearUrlFragment();
+      try {
+        await _apiService.verifyMagicLink(magicToken);
+        _authError = null;
+        _isAuthenticated = true;
+        await _loadProfile();
+        _isLoading = false;
+        notifyListeners();
+        return true;
+      } catch (e) {
+        _authError = e.toString().replaceFirst('Exception: ', '');
         debugPrint('Magic link verify failed: $e');
+        notifyListeners();
       }
     }
     return false;

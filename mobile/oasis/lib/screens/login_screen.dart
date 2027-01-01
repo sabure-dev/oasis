@@ -25,6 +25,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   bool _googleReady = false;
   bool _githubReady = false;
+  bool _providersLoaded = false;
 
   @override
   void initState() {
@@ -32,27 +33,33 @@ class _LoginScreenState extends State<LoginScreen> {
     _loadProviders();
   }
 
-  Future<void> _loadProviders() async {
+  Future<Map<String, dynamic>> _loadProviders() async {
     final providers = await ApiService.instance.getAuthProviders();
-    if (!mounted) return;
+    if (!mounted) return providers;
     setState(() {
       _googleReady = providers['google'] == true;
       _githubReady = providers['github'] == true;
+      _providersLoaded = providers['unreachable'] != true;
     });
+    return providers;
   }
 
   Future<void> _startOAuth(String provider) async {
-    final ready = provider == 'google' ? _googleReady : _githubReady;
+    var ready = provider == 'google' ? _googleReady : _githubReady;
     if (!ready) {
-      final envPrefix = provider.toUpperCase();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Set ${envPrefix}_CLIENT_ID and ${envPrefix}_CLIENT_SECRET in backend/.env to enable ${provider[0].toUpperCase()}${provider.substring(1)} sign-in',
-          ),
-        ),
-      );
-      return;
+      // Retry once in case Render was waking up when the screen opened.
+      final providers = await _loadProviders();
+      ready = providers[provider] == true;
+      if (!mounted) return;
+      if (!ready) {
+        final msg = !_providersLoaded
+            ? 'Server is waking up or unreachable. Wait a few seconds and try again.'
+            : '${provider[0].toUpperCase()}${provider.substring(1)} sign-in is not enabled on the server.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+        return;
+      }
     }
     try {
       final url = await ApiService.instance.getOAuthStartUrl(provider);
@@ -219,6 +226,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.oasis;
+    final authError = context.watch<AuthProvider>().authError;
     return AuthScaffold(
       title: 'Welcome back',
       subtitle: 'Sign in to your Oasis library',
@@ -276,6 +284,53 @@ class _LoginScreenState extends State<LoginScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (authError != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                margin: const EdgeInsets.only(bottom: 14),
+                decoration: BoxDecoration(
+                  color: OasisColors.danger.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(OasisRadii.md),
+                  border: Border.all(
+                    color: OasisColors.danger.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      size: 18,
+                      color: OasisColors.danger,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        authError,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      color: Colors.white70,
+                      onPressed: () =>
+                          context.read<AuthProvider>().clearAuthError(),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             TextFormField(
               controller: _emailController,
               keyboardType: TextInputType.emailAddress,
@@ -481,6 +536,12 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
       final auth = context.read<AuthProvider>();
       Navigator.pop(context);
       await auth.completeQrSignIn();
+    } else if (status == 'error') {
+      _pollTimer?.cancel();
+      setState(
+        () => _error =
+            res['message']?.toString() ?? 'Failed to save sign-in session.',
+      );
     } else if (status == 'expired') {
       _pollTimer?.cancel();
       setState(() => _error = 'QR session expired. Tap Refresh.');
