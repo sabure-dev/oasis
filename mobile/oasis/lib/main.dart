@@ -214,6 +214,7 @@ class _AppShellState extends State<AppShell> {
   int _tabDirection = 1;
   Playlist? _openPlaylist;
   bool _showRightPanel = false;
+  bool _hadTrack = false;
   bool _volumeExpanded = false;
   final ValueNotifier<int> _libraryTab = ValueNotifier<int>(0);
   final ValueNotifier<String?> _searchQuery = ValueNotifier<String?>(null);
@@ -426,6 +427,18 @@ class _AppShellState extends State<AppShell> {
         final isDesktop = constraints.maxWidth >= 900;
         final canShowRight = constraints.maxWidth >= 1180;
         final hasTrack = context.watch<PlayerProvider>().currentTrack != null;
+        if (hasTrack && !_hadTrack) {
+          _hadTrack = true;
+          if (!_showRightPanel) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && !_showRightPanel) {
+                setState(() => _showRightPanel = true);
+              }
+            });
+          }
+        } else if (!hasTrack && _hadTrack) {
+          _hadTrack = false;
+        }
 
         if (isDesktop) {
           return Scaffold(
