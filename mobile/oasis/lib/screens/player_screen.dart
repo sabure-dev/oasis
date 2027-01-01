@@ -772,14 +772,14 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                           reducedMotion: reducedMotion,
                         ),
                       ),
-                      // Subtle saturation-boosted blurred artwork layered over aurora
+                      // Subtle blurred artwork texture layered lightly so shifting aurora pops
                       Positioned.fill(
                         child: IgnorePointer(
                           child: AnimatedOpacity(
                             duration: fadeDuration,
                             opacity: _isScrubbing
-                                ? 0.16
-                                : (player.isPlaying ? 0.42 : 0.30),
+                                ? 0.12
+                                : (player.isPlaying ? 0.26 : 0.20),
                             child: backdropCover.isNotEmpty
                                 ? ClipRect(
                                     child: Transform.scale(
@@ -1681,7 +1681,15 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
     required bool rateModified,
   }) {
     final screenH = MediaQuery.sizeOf(context).height;
-    final artSize = (screenH * 0.44).clamp(260.0, 410.0);
+    final availableH = screenH - 44; // outer padding
+    // Exact height of title + timeline + transport + volume row below artwork.
+    const double controlsH = 268.0;
+    const double coverToControlsGap = 26.0;
+    final double maxArtForMargins =
+        (availableH - controlsH - coverToControlsGap - 104).clamp(190.0, 404.0);
+    final double artSize = (screenH * 0.48).clamp(190.0, maxArtForMargins);
+    final double stageH = (artSize + coverToControlsGap + controlsH)
+        .clamp(420.0, availableH - 88);
     final albumText = track.album.isNotEmpty && track.album != track.title
         ? ' · ${track.album}'
         : '';
@@ -1690,25 +1698,27 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1260),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(40, 12, 36, 20),
+          padding: const EdgeInsets.fromLTRB(40, 14, 36, 18),
           child: Stack(
             children: [
-              // Two-Column Cinema Stage spanning full height (Apple Music style)
-              Positioned.fill(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // LEFT COLUMN: Floating Artwork + Full Transport
-                    Expanded(
-                      flex: 5,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 40, top: 44),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Flexible(
-                              child: Stack(
-                                alignment: Alignment.center,
+              // Two-Column Cinema Stage vertically bounded from Cover Top -> Volume Slider Bottom
+              Center(
+                child: SizedBox(
+                  height: stageH,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // LEFT COLUMN: Cover pinned to top, Controls + Volume pinned to bottom
+                      Expanded(
+                        flex: 5,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 40),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(
+                                child: Stack(
+                                  alignment: Alignment.center,
                                 children: [
                                   AnimatedContainer(
                                     duration: reducedMotion
@@ -2096,7 +2106,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                         ),
                       ),
                     ),
-                    // RIGHT COLUMN: Full-height Borderless Apple Music-style Lyrics / Up Next
+                    // RIGHT COLUMN: Lyrics / Up Next strictly bounded to Cover Top -> Volume Bottom
                     Expanded(
                       flex: 6,
                       child: Padding(
@@ -2112,33 +2122,28 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                   player: player,
                                   accentColor: accentColor,
                                   showHeader: false,
-                                  activeAlignment: 0.20,
-                                  topPadding: 34,
+                                  activeAlignment: 0.22,
+                                  topPadding: 8,
+                                  bottomPadding: 28,
                                   fontScaleOverride: _desktopLyricsFontScale,
                                   refreshSignal: _desktopLyricsRefreshSignal,
                                 )
-                              : Padding(
+                              : _InlineQueuePanel(
                                   key: const ValueKey('desk_queue'),
-                                  padding: const EdgeInsets.fromLTRB(
-                                    0,
-                                    18,
-                                    0,
-                                    58,
-                                  ),
-                                  child: _InlineQueuePanel(
-                                    player: player,
-                                    track: track,
-                                    resolvedCover: resolvedCover,
-                                    accentColor: accentColor,
-                                    onCollapse: () => setState(
-                                      () => _desktopRightTab = 0,
-                                    ),
+                                  player: player,
+                                  track: track,
+                                  resolvedCover: resolvedCover,
+                                  accentColor: accentColor,
+                                  compactDesktop: true,
+                                  onCollapse: () => setState(
+                                    () => _desktopRightTab = 0,
                                   ),
                                 ),
                         ),
                       ),
                     ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               // Minimal Top-Left Close + Quality Pill (Top-right completely uncluttered!)
@@ -3415,7 +3420,7 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
     _toColors = seed;
     _motion = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 16),
+      duration: const Duration(seconds: 7),
     );
     _paletteAnim = AnimationController(
       vsync: this,
@@ -3456,23 +3461,40 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
     super.dispose();
   }
 
+  /// Guarantees distinct hue separation so even monochrome/two-tone covers
+  /// (e.g. black + yellow) produce clearly visible shifting color gradients.
+  Color _ensureHueSpread(Color candidate, Color anchor, double shiftDeg) {
+    final a = HSLColor.fromColor(anchor);
+    final c = HSLColor.fromColor(candidate);
+    final rawDiff = (c.hue - a.hue).abs() % 360;
+    final diff = rawDiff > 180 ? 360 - rawDiff : rawDiff;
+    if (diff < 32 || c.saturation < 0.24) {
+      return a
+          .withHue((a.hue + shiftDeg) % 360)
+          .withSaturation(math.max(a.saturation, 0.62).clamp(0.45, 0.92))
+          .withLightness(c.lightness.clamp(0.28, 0.46))
+          .toColor();
+    }
+    return candidate;
+  }
+
   /// Ensures extracted cover colors feel lush and luminous like Apple Music,
   /// even for mostly-black or high-contrast albums (e.g. yellow + black).
-  Color _liftGlowColor(Color raw, {double minL = 0.24, double maxL = 0.48}) {
+  Color _liftGlowColor(Color raw, {double minL = 0.26, double maxL = 0.50}) {
     final hsl = HSLColor.fromColor(raw);
     final sat = hsl.saturation < 0.08
         ? hsl.saturation
-        : (hsl.saturation * 1.18).clamp(0.32, 0.92);
+        : (hsl.saturation * 1.24).clamp(0.42, 0.94);
     final light = hsl.lightness.clamp(minL, maxL);
     return hsl.withSaturation(sat).withLightness(light).toColor();
   }
 
   List<Color> _deriveFallbackPalette(Color base) {
-    final hsl = HSLColor.fromColor(_liftGlowColor(base, minL: 0.26, maxL: 0.42));
+    final hsl = HSLColor.fromColor(_liftGlowColor(base, minL: 0.30, maxL: 0.46));
     return [
       hsl.toColor(),
-      hsl.withHue((hsl.hue + 34) % 360).withLightness(0.32).toColor(),
-      hsl.withHue((hsl.hue + 320) % 360).withLightness(0.22).toColor(),
+      hsl.withHue((hsl.hue + 48) % 360).withLightness(0.36).toColor(),
+      hsl.withHue((hsl.hue + 302) % 360).withLightness(0.28).toColor(),
       hsl.withHue((hsl.hue + 18) % 360).withLightness(0.14).toColor(),
     ];
   }
@@ -3529,31 +3551,25 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
         return;
       }
 
-      final c0 = _liftGlowColor(source[0], minL: 0.30, maxL: 0.48);
-      final c1 = _liftGlowColor(
-        source.length > 1
-            ? source[1]
-            : HSLColor.fromColor(c0)
-                .withHue((HSLColor.fromColor(c0).hue + 38) % 360)
-                .toColor(),
-        minL: 0.24,
-        maxL: 0.44,
+      final c0 = _liftGlowColor(source[0], minL: 0.34, maxL: 0.52);
+      final raw1 = source.length > 1 ? source[1] : c0;
+      final c1 = _ensureHueSpread(
+        _liftGlowColor(raw1, minL: 0.28, maxL: 0.46),
+        c0,
+        52,
       );
-      final c2 = _liftGlowColor(
-        source.length > 2
-            ? source[2]
-            : HSLColor.fromColor(c0)
-                .withHue((HSLColor.fromColor(c0).hue + 318) % 360)
-                .toColor(),
-        minL: 0.18,
-        maxL: 0.36,
+      final raw2 = source.length > 2 ? source[2] : c0;
+      final c2 = _ensureHueSpread(
+        _liftGlowColor(raw2, minL: 0.22, maxL: 0.40),
+        c0,
+        -58,
       );
       final c3 = _liftGlowColor(
         palette.darkVibrantColor?.color ??
             palette.darkMutedColor?.color ??
             source.last,
-        minL: 0.10,
-        maxL: 0.22,
+        minL: 0.11,
+        maxL: 0.24,
       );
 
       _setPalette([c0, c1, c2, c3]);
@@ -3572,47 +3588,47 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
           final p = _motion.value * math.pi * 2;
           final w1 = math.sin(p);
           final w2 = math.cos(p);
-          final w3 = math.sin(p * 2 + 0.9);
-          final w4 = math.cos(p * 1.0 + 2.1);
+          final w3 = math.sin(p * 2 + 0.8);
+          final w4 = math.cos(p + 2.2);
 
           return DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                begin: Alignment(-0.8 + 0.25 * w2, -1.0),
-                end: Alignment(0.8 + 0.2 * w1, 1.0),
+                begin: Alignment(-0.9 + 0.65 * w2, -1.0 + 0.35 * w1),
+                end: Alignment(0.9 + 0.55 * w1, 1.0 - 0.35 * w2),
                 colors: [
-                  Color.lerp(colors[3], colors[1], 0.55)!,
+                  Color.lerp(colors[3], colors[1], 0.48 + 0.22 * w3)!,
                   colors[3],
-                  Color.lerp(colors[3], Colors.black, 0.42)!,
+                  Color.lerp(colors[3], colors[2], 0.36 + 0.18 * w4)!,
                 ],
               ),
             ),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // Blob 1: Primary vivid upper-right shifting aurora
+                // Blob 1: Primary vivid sweeping aurora
                 _AuroraBlob(
-                  alignment: Alignment(0.55 + 0.42 * w1, -0.45 + 0.34 * w2),
-                  radius: 1.05 + 0.14 * w3,
-                  color: colors[0].withValues(alpha: 0.72),
+                  alignment: Alignment(0.45 + 0.72 * w1, -0.35 + 0.58 * w2),
+                  radius: 0.76 + 0.16 * w3,
+                  color: colors[0].withValues(alpha: 0.86),
                 ),
-                // Blob 2: Secondary lush mid-left glow behind artwork
+                // Blob 2: Contrasting secondary glow orbiting across left & center
                 _AuroraBlob(
-                  alignment: Alignment(-0.62 + 0.36 * w2, -0.10 + 0.40 * w1),
-                  radius: 0.98 + 0.12 * math.cos(p * 2),
-                  color: colors[1].withValues(alpha: 0.66),
+                  alignment: Alignment(-0.55 + 0.68 * w2, -0.05 + 0.62 * w1),
+                  radius: 0.72 + 0.15 * math.cos(p * 2),
+                  color: colors[1].withValues(alpha: 0.80),
                 ),
-                // Blob 3: Deep contrasting lower-right warmth
+                // Blob 3: Rich warm/cool accent sweeping lower right -> upper center
                 _AuroraBlob(
-                  alignment: Alignment(0.32 + 0.44 * w4, 0.68 + 0.22 * w2),
-                  radius: 1.02 + 0.10 * w1,
-                  color: colors[2].withValues(alpha: 0.64),
+                  alignment: Alignment(0.25 + 0.72 * w4, 0.52 - 0.58 * w2),
+                  radius: 0.74 + 0.14 * w1,
+                  color: colors[2].withValues(alpha: 0.76),
                 ),
-                // Blob 4: Subtle breathing core wash sweeping across center
+                // Blob 4: Bright breathing pulse drifting across the stage
                 _AuroraBlob(
-                  alignment: Alignment(-0.12 + 0.50 * w3, 0.32 + 0.38 * w4),
-                  radius: 0.88 + 0.16 * w2,
-                  color: colors[0].withValues(alpha: 0.36),
+                  alignment: Alignment(-0.08 + 0.64 * w3, 0.22 + 0.54 * w4),
+                  radius: 0.62 + 0.18 * w2,
+                  color: colors[0].withValues(alpha: 0.50 + 0.16 * w1),
                 ),
               ],
             ),
@@ -4236,6 +4252,7 @@ class _InlineQueuePanel extends StatelessWidget {
   final String resolvedCover;
   final Color accentColor;
   final VoidCallback onCollapse;
+  final bool compactDesktop;
 
   const _InlineQueuePanel({
     super.key,
@@ -4244,71 +4261,76 @@ class _InlineQueuePanel extends StatelessWidget {
     required this.resolvedCover,
     required this.accentColor,
     required this.onCollapse,
+    this.compactDesktop = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final queue = player.currentQueue;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+      padding: compactDesktop
+          ? const EdgeInsets.fromLTRB(18, 0, 10, 0)
+          : const EdgeInsets.fromLTRB(20, 6, 20, 10),
       child: Column(
         children: [
-          // Compact morphed mini-header (tap to restore full artwork)
-          Material(
-            color: Colors.white.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
+          if (!compactDesktop) ...[
+            // Compact morphed mini-header (tap to restore full artwork)
+            Material(
+              color: Colors.white.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(14),
-              onTap: onCollapse,
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  children: [
-                    OasisArtwork(
-                      url: resolvedCover,
-                      size: 48,
-                      radius: 10,
-                      fallbackColor: accentColor,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            track.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: onCollapse,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    children: [
+                      OasisArtwork(
+                        url: resolvedCover,
+                        size: 48,
+                        radius: 10,
+                        fallbackColor: accentColor,
                       ),
-                    ),
-                    AnimatedFavoriteButton(
-                      isFavorite: player.isFavorite(track),
-                      onPressed: () => player.toggleFavorite(track),
-                      circularSurface: true,
-                    ),
-                  ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              track.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      AnimatedFavoriteButton(
+                        isFavorite: player.isFavorite(track),
+                        onPressed: () => player.toggleFavorite(track),
+                        circularSurface: true,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 14),
+            const SizedBox(height: 14),
+          ],
           Row(
             children: [
               Text(
@@ -4340,15 +4362,34 @@ class _InlineQueuePanel extends StatelessWidget {
                       style: TextStyle(color: Colors.white54),
                     ),
                   )
-                : ReorderableListView.builder(
-                    itemCount: queue.length,
-                    onReorder: player.moveQueueItem,
-                    proxyDecorator: (child, _, __) => Material(
-                      color: Colors.white.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
-                      child: child,
-                    ),
-                    itemBuilder: (_, i) {
+                : ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (rect) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.white,
+                        Colors.white,
+                        Colors.transparent,
+                      ],
+                      stops: [0.0, 0.90, 1.0],
+                    ).createShader(rect),
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context).copyWith(
+                        scrollbars: false,
+                      ),
+                      child: ReorderableListView.builder(
+                        padding: EdgeInsets.only(
+                          bottom: compactDesktop ? 24 : 8,
+                        ),
+                        itemCount: queue.length,
+                        onReorder: player.moveQueueItem,
+                        proxyDecorator: (child, _, __) => Material(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                          child: child,
+                        ),
+                        itemBuilder: (_, i) {
                       final t = queue[i];
                       final isCur = player.currentTrack?.id == t.id;
                       return Material(
@@ -4416,6 +4457,8 @@ class _InlineQueuePanel extends StatelessWidget {
                         ),
                       );
                     },
+                      ),
+                    ),
                   ),
           ),
         ],

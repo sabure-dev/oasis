@@ -19,6 +19,7 @@ class LyricsView extends StatefulWidget {
   final int refreshSignal;
   final double activeAlignment;
   final double? topPadding;
+  final double? bottomPadding;
 
   const LyricsView({
     super.key,
@@ -32,6 +33,7 @@ class LyricsView extends StatefulWidget {
     this.refreshSignal = 0,
     this.activeAlignment = 0.24,
     this.topPadding,
+    this.bottomPadding,
   });
 
   @override
@@ -324,7 +326,7 @@ class _LyricsViewState extends State<LyricsView> {
                             ],
                             stops: widget.showHeader
                                 ? const [0.0, 0.08, 0.84, 1.0]
-                                : const [0.0, 0.11, 0.78, 1.0],
+                                : const [0.0, 0.08, 0.88, 1.0],
                           ).createShader(rect),
                           child: ScrollConfiguration(
                             behavior: ScrollConfiguration.of(context).copyWith(
@@ -371,7 +373,7 @@ class _LyricsViewState extends State<LyricsView> {
                   18,
                   widget.topPadding ?? (widget.compact ? 36 : 42),
                   18,
-                  widget.compact ? 96 : 180,
+                  widget.bottomPadding ?? (widget.compact ? 96 : 148),
                 ),
                 itemCount: lines.length,
                 itemBuilder: (context, idx) {
@@ -470,7 +472,7 @@ class _LyricsViewState extends State<LyricsView> {
         22,
         widget.topPadding ?? 28,
         22,
-        widget.showHeader ? 72 : 120,
+        widget.bottomPadding ?? (widget.showHeader ? 72 : 120),
       ),
       child: GestureDetector(
         onLongPress: () => _copyLine(_result!.plainLyrics),
