@@ -3,7 +3,7 @@ description: "Oasis music streaming app powered by Internet Archive."
 
 publish_to: 'none'
 
-version: 1.0.13+14
+version: 1.0.14+15
 environment:
   sdk: '>=3.6.0 <4.0.0'
 
