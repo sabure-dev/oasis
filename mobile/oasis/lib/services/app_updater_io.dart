@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:open_filex/open_filex.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -10,6 +10,7 @@ import 'app_updater_types.dart';
 
 const String _githubReleasesLatestUrl =
     'https://api.github.com/repos/sabure-dev/oasis/releases/latest';
+const MethodChannel _updaterChannel = MethodChannel('com.oasis.music/updater');
 
 final Dio _updateDio = Dio(
   BaseOptions(
@@ -75,13 +76,8 @@ Future<AppUpdateResult> downloadAndInstallApk(
     return const AppUpdateResult(ok: false, error: 'Android only');
   }
   try {
-    Directory dir;
-    final extDirs = await getExternalCacheDirectories();
-    if (extDirs != null && extDirs.isNotEmpty) {
-      dir = extDirs.first;
-    } else {
-      dir = await getTemporaryDirectory();
-    }
+    // Store APK in internal app cache dir (no MANAGE_EXTERNAL_STORAGE needed).
+    final dir = await getTemporaryDirectory();
     final safeVer = info.version.replaceAll(RegExp(r'[^a-zA-Z0-9._+-]'), '_');
     final filePath = '${dir.path}/oasis_$safeVer.apk';
     final file = File(filePath);
@@ -111,24 +107,25 @@ Future<AppUpdateResult> downloadAndInstallApk(
     }
 
     onProgress(1.0);
-    final result = await OpenFilex.open(
-      filePath,
-      type: 'application/vnd.android.package-archive',
+    final res = await _updaterChannel.invokeMethod<String>(
+      'installApk',
+      {'path': filePath},
     );
-    if (result.type == ResultType.done) {
+    if (res == 'ok') {
       return const AppUpdateResult(ok: true);
     }
-    if (result.type == ResultType.permissionDenied) {
+    if (res == 'permission_requested') {
       return const AppUpdateResult(
         ok: false,
         error:
-            'Allow "Install unknown apps" for Oasis in Android settings, then try again.',
+            'Turn on "Install unknown apps" in the screen that opened, then tap Update again.',
       );
     }
+    final detail = (res ?? '').replaceFirst('error:', '').trim();
     return AppUpdateResult(
       ok: false,
-      error: result.message.isNotEmpty
-          ? 'Installer error: ${result.message}'
+      error: detail.isNotEmpty
+          ? 'Installer error: $detail'
           : 'Could not launch Android package installer.',
     );
   } catch (e) {
