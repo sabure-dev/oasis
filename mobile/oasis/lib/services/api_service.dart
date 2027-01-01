@@ -85,16 +85,23 @@ class ApiService {
 
   /// Rewrites archive.org cover URLs through our backend CORS-enabled proxy
   /// so Flutter Web (CanvasKit) can render images and extract palettes cleanly.
-  static String resolveCoverUrl(String url) {
+  /// Resolves an album cover URL through our CORS/resize proxy.
+  /// Pass [width] (160 / 360 / 800) for thumbnails; omit for full resolution.
+  static String resolveCoverUrl(String url, {int? width}) {
     if (url.isEmpty) return '';
     const prefix = 'https://archive.org/services/img/';
+    String out = url;
     if (url.startsWith(prefix)) {
       final id = url.substring(prefix.length);
       if (id.isNotEmpty) {
-        return '${_resolveBaseUrl()}/music/cover/$id';
+        out = '${_resolveBaseUrl()}/music/cover/$id';
       }
     }
-    return url;
+    if (width != null && out.contains('/music/cover/')) {
+      final sep = out.contains('?') ? '&' : '?';
+      out = '$out${sep}w=$width';
+    }
+    return out;
   }
 
   /// Resolves relative backend stream URLs (e.g. uploaded tracks) to full URLs.

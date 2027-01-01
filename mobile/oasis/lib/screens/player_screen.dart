@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -61,7 +62,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (track == null) return const SizedBox.shrink();
 
         final p = context.oasis;
-        final resolvedCover = ApiService.resolveCoverUrl(track.albumCover);
+        final resolvedCover = ApiService.resolveCoverUrl(
+          track.albumCover,
+          width: 160,
+        );
         final swipeFraction = (_dragX / 90.0).clamp(-1.0, 1.0);
         final swipeOpacity = (1.0 - swipeFraction.abs() * 0.35).clamp(0.55, 1.0);
 
@@ -622,8 +626,22 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
   bool _showInlineQueue = false;
   bool _showLyrics = false;
   int _desktopRightTab = 0; // 0 = Lyrics, 1 = Up Next
+  double _desktopLyricsFontScale = 1.0;
+  int _desktopLyricsRefreshSignal = 0;
   double _dragOffsetY = 0.0;
   bool _isDraggingDismiss = false;
+
+  void _cycleDesktopLyricsFontScale() {
+    setState(() {
+      if (_desktopLyricsFontScale < 1.1) {
+        _desktopLyricsFontScale = 1.18;
+      } else if (_desktopLyricsFontScale < 1.25) {
+        _desktopLyricsFontScale = 0.88;
+      } else {
+        _desktopLyricsFontScale = 1.0;
+      }
+    });
+  }
 
   String _audioQualityLabel(Track track) {
     final name = (track.filename ?? '').toLowerCase();
@@ -715,6 +733,10 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
         final progress = player.downloadProgress(track.id);
         final accentColor = theme.currentTheme.startColor;
         final resolvedCover = ApiService.resolveCoverUrl(track.albumCover);
+        final backdropCover = ApiService.resolveCoverUrl(
+          track.albumCover,
+          width: 160,
+        );
         final rateModified = (player.playbackRate - 1.0).abs() > 0.01;
         final rateLabel = _formatPlaybackRate(player.playbackRate);
 
@@ -741,34 +763,56 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                   color: const Color(0xFF14111A),
                   child: Stack(
                     children: [
-                      // Full-bleed blurred artwork backdrop
-                      _DynamicBackground(
-                        imageUrl: resolvedCover,
-                        fallbackColor: accentColor,
+                      // Living Apple Music-style multi-color animated aurora backdrop
+                      Positioned.fill(
+                        child: _DynamicBackground(
+                          imageUrl: backdropCover,
+                          fallbackColor: accentColor,
+                          isPlaying: player.isPlaying,
+                          reducedMotion: reducedMotion,
+                        ),
                       ),
+                      // Subtle saturation-boosted blurred artwork layered over aurora
                       Positioned.fill(
                         child: IgnorePointer(
                           child: AnimatedOpacity(
                             duration: fadeDuration,
-                            opacity: _isScrubbing ? 0.28 : 0.78,
-                            child: resolvedCover.isNotEmpty
-                                ? ImageFiltered(
-                                    imageFilter: ImageFilter.blur(
-                                      sigmaX: 65,
-                                      sigmaY: 65,
-                                    ),
-                                    child: Image.network(
-                                      resolvedCover,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) =>
-                                          const SizedBox.shrink(),
+                            opacity: _isScrubbing
+                                ? 0.16
+                                : (player.isPlaying ? 0.42 : 0.30),
+                            child: backdropCover.isNotEmpty
+                                ? ClipRect(
+                                    child: Transform.scale(
+                                      scale: 1.24,
+                                      child: ColorFiltered(
+                                        colorFilter: const ColorFilter.matrix(
+                                          <double>[
+                                            1.28, -0.14, -0.14, 0, 0,
+                                            -0.14, 1.28, -0.14, 0, 0,
+                                            -0.14, -0.14, 1.28, 0, 0,
+                                            0, 0, 0, 1, 0,
+                                          ],
+                                        ),
+                                        child: ImageFiltered(
+                                          imageFilter: ImageFilter.blur(
+                                            sigmaX: 54,
+                                            sigmaY: 54,
+                                          ),
+                                          child: Image.network(
+                                            backdropCover,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) =>
+                                                const SizedBox.shrink(),
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   )
                                 : const SizedBox.shrink(),
                           ),
                         ),
                       ),
-                      // Luminous ambient scrim so album art colors shine through (Apple Music style)
+                      // Soft ambient scrim so vivid colors breathe while white lyrics stay crisp
                       const Positioned.fill(
                         child: IgnorePointer(
                           child: DecoratedBox(
@@ -777,10 +821,10 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: [
-                                  Color(0x2808080C),
-                                  Color(0x1C08080C),
-                                  Color(0x5208080C),
-                                  Color(0x7808080C),
+                                  Color(0x1808080A),
+                                  Color(0x0E08080A),
+                                  Color(0x2E08080A),
+                                  Color(0x5208080A),
                                 ],
                                 stops: [0.0, 0.36, 0.72, 1.0],
                               ),
@@ -1646,89 +1690,11 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1260),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(40, 18, 40, 28),
-          child: Column(
+          padding: const EdgeInsets.fromLTRB(40, 12, 36, 20),
+          child: Stack(
             children: [
-              // Desktop Cinema Top Bar
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Close player (Esc)',
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.white.withValues(alpha: 0.08),
-                    ),
-                    icon: const Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      color: Colors.white,
-                      size: 28,
-                    ),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                  const SizedBox(width: 14),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(OasisRadii.pill),
-                    ),
-                    child: Text(
-                      _audioQualityLabel(track),
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.0,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: 'Sleep timer',
-                    icon: player.isSleepTimerActive
-                        ? Text(
-                            player.sleepAtTrackEnd
-                                ? 'END'
-                                : _formatSleepRemaining(player.sleepRemaining!),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          )
-                        : const Icon(
-                            Icons.bedtime_outlined,
-                            color: Colors.white70,
-                            size: 21,
-                          ),
-                    onPressed: () => _showSleepTimerSheet(context, player),
-                  ),
-                  IconButton(
-                    tooltip: 'Add to playlist',
-                    icon: const Icon(
-                      Icons.playlist_add_rounded,
-                      color: Colors.white70,
-                      size: 24,
-                    ),
-                    onPressed: () => _showAddToPlaylistDialog(context, track),
-                  ),
-                  IconButton(
-                    tooltip: 'Track options',
-                    icon: const Icon(
-                      Icons.more_horiz_rounded,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                    onPressed: () =>
-                        _showTrackOptionsSheet(context, player, track),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 22),
-              // Two-Column Cinema Stage: Artwork + Controls | Lyrics / Queue
-              Expanded(
+              // Two-Column Cinema Stage spanning full height (Apple Music style)
+              Positioned.fill(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1736,7 +1702,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                     Expanded(
                       flex: 5,
                       child: Padding(
-                        padding: const EdgeInsets.only(right: 36),
+                        padding: const EdgeInsets.only(right: 40, top: 44),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -1877,11 +1843,34 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                           ],
                                         ),
                                       ),
-                                      const SizedBox(width: 10),
+                                      const SizedBox(width: 8),
                                       AnimatedFavoriteButton(
                                         isFavorite: player.isFavorite(track),
                                         onPressed: () =>
                                             player.toggleFavorite(track),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      IconButton(
+                                        tooltip: 'More options',
+                                        constraints: const BoxConstraints(
+                                          minWidth: 36,
+                                          minHeight: 36,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        style: IconButton.styleFrom(
+                                          backgroundColor: Colors.white
+                                              .withValues(alpha: 0.10),
+                                        ),
+                                        icon: const Icon(
+                                          Icons.more_horiz_rounded,
+                                          color: Colors.white,
+                                          size: 20,
+                                        ),
+                                        onPressed: () => _showTrackOptionsSheet(
+                                          context,
+                                          player,
+                                          track,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2107,100 +2096,212 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                         ),
                       ),
                     ),
-                    // RIGHT COLUMN: Borderless Apple Music-style Lyrics / Up Next Queue
+                    // RIGHT COLUMN: Full-height Borderless Apple Music-style Lyrics / Up Next
                     Expanded(
                       flex: 6,
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
-                        child: Column(
-                          children: [
-                            // Sleek translucent tab pills
-                            Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                              child: Row(
-                                children: [
-                                  _DesktopStageTab(
-                                    label: 'Lyrics',
-                                    icon: Icons.lyrics_rounded,
-                                    selected: _desktopRightTab == 0,
-                                    accent: accentColor,
-                                    onTap: () =>
-                                        setState(() => _desktopRightTab = 0),
+                        padding: const EdgeInsets.fromLTRB(8, 0, 4, 0),
+                        child: AnimatedSwitcher(
+                          duration: reducedMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 240),
+                          child: _desktopRightTab == 0
+                              ? LyricsView(
+                                  key: const ValueKey('desk_lyrics'),
+                                  track: track,
+                                  player: player,
+                                  accentColor: accentColor,
+                                  showHeader: false,
+                                  activeAlignment: 0.20,
+                                  topPadding: 34,
+                                  fontScaleOverride: _desktopLyricsFontScale,
+                                  refreshSignal: _desktopLyricsRefreshSignal,
+                                )
+                              : Padding(
+                                  key: const ValueKey('desk_queue'),
+                                  padding: const EdgeInsets.fromLTRB(
+                                    0,
+                                    18,
+                                    0,
+                                    58,
                                   ),
-                                  const SizedBox(width: 8),
-                                  _DesktopStageTab(
-                                    label:
-                                        'Up Next (${player.currentQueue.length})',
-                                    icon: Icons.queue_music_rounded,
-                                    selected: _desktopRightTab == 1,
-                                    accent: accentColor,
-                                    onTap: () =>
-                                        setState(() => _desktopRightTab = 1),
+                                  child: _InlineQueuePanel(
+                                    player: player,
+                                    track: track,
+                                    resolvedCover: resolvedCover,
+                                    accentColor: accentColor,
+                                    onCollapse: () => setState(
+                                      () => _desktopRightTab = 0,
+                                    ),
                                   ),
-                                  const Spacer(),
-                                  IconButton(
-                                    tooltip: 'Similar tracks',
-                                    constraints: const BoxConstraints(
-                                      minWidth: 34,
-                                      minHeight: 34,
-                                    ),
-                                    padding: EdgeInsets.zero,
-                                    icon: const Icon(
-                                      Icons.radar_rounded,
-                                      color: Colors.white70,
-                                      size: 19,
-                                    ),
-                                    onPressed: () =>
-                                        SimilarTracksSheet.show(context, track),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Equalizer',
-                                    constraints: const BoxConstraints(
-                                      minWidth: 34,
-                                      minHeight: 34,
-                                    ),
-                                    padding: EdgeInsets.zero,
-                                    icon: const Icon(
-                                      Icons.tune_rounded,
-                                      color: Colors.white70,
-                                      size: 19,
-                                    ),
-                                    onPressed: () =>
-                                        EqualizerSheet.show(context),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              child: AnimatedSwitcher(
-                                duration: reducedMotion
-                                    ? Duration.zero
-                                    : const Duration(milliseconds: 240),
-                                child: _desktopRightTab == 0
-                                    ? LyricsView(
-                                        key: const ValueKey('desk_lyrics'),
-                                        track: track,
-                                        player: player,
-                                        accentColor: accentColor,
-                                      )
-                                    : _InlineQueuePanel(
-                                        key: const ValueKey('desk_queue'),
-                                        player: player,
-                                        track: track,
-                                        resolvedCover: resolvedCover,
-                                        accentColor: accentColor,
-                                        onCollapse: () => setState(
-                                          () => _desktopRightTab = 0,
-                                        ),
-                                      ),
-                              ),
-                            ),
-                          ],
+                                ),
                         ),
                       ),
                     ),
                   ],
+                ),
+              ),
+              // Minimal Top-Left Close + Quality Pill (Top-right completely uncluttered!)
+              Positioned(
+                top: 4,
+                left: 0,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Close player (Esc)',
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                      ),
+                      icon: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                    const SizedBox(width: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(OasisRadii.pill),
+                      ),
+                      child: Text(
+                        _audioQualityLabel(track),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                    ),
+                    if (player.isSleepTimerActive) ...[
+                      const SizedBox(width: 8),
+                      Material(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(OasisRadii.pill),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(OasisRadii.pill),
+                          onTap: () => _showSleepTimerSheet(context, player),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.bedtime_rounded,
+                                  color: Colors.white,
+                                  size: 13,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  player.sleepAtTrackEnd
+                                      ? 'END'
+                                      : _formatSleepRemaining(
+                                          player.sleepRemaining!,
+                                        ),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              // Single Discreet Bottom-Right Floating Pill (Apple Music style)
+              Positioned(
+                right: 4,
+                bottom: 4,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(OasisRadii.pill),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(OasisRadii.pill),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_desktopRightTab == 0) ...[
+                            IconButton(
+                              tooltip: 'Text size',
+                              constraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 34,
+                              ),
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(
+                                Icons.text_fields_rounded,
+                                color: Colors.white70,
+                                size: 17,
+                              ),
+                              onPressed: _cycleDesktopLyricsFontScale,
+                            ),
+                            IconButton(
+                              tooltip: 'Refresh lyrics',
+                              constraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 34,
+                              ),
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(
+                                Icons.refresh_rounded,
+                                color: Colors.white70,
+                                size: 18,
+                              ),
+                              onPressed: () => setState(
+                                () => _desktopLyricsRefreshSignal++,
+                              ),
+                            ),
+                            Container(
+                              width: 1,
+                              height: 18,
+                              margin: const EdgeInsets.symmetric(horizontal: 4),
+                              color: Colors.white.withValues(alpha: 0.16),
+                            ),
+                          ],
+                          _DesktopStageTab(
+                            label: 'Lyrics',
+                            icon: Icons.lyrics_rounded,
+                            selected: _desktopRightTab == 0,
+                            accent: accentColor,
+                            compact: true,
+                            onTap: () => setState(() => _desktopRightTab = 0),
+                          ),
+                          const SizedBox(width: 2),
+                          _DesktopStageTab(
+                            label: '${player.currentQueue.length}',
+                            icon: Icons.queue_music_rounded,
+                            selected: _desktopRightTab == 1,
+                            accent: accentColor,
+                            compact: true,
+                            onTap: () => setState(() => _desktopRightTab = 1),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -3285,58 +3386,267 @@ class _MorphVolumeControlState extends State<MorphVolumeControl>
 class _DynamicBackground extends StatefulWidget {
   final String imageUrl;
   final Color fallbackColor;
+  final bool isPlaying;
+  final bool reducedMotion;
 
   const _DynamicBackground({
     required this.imageUrl,
     required this.fallbackColor,
+    this.isPlaying = true,
+    this.reducedMotion = false,
   });
 
   @override
   State<_DynamicBackground> createState() => _DynamicBackgroundState();
 }
 
-class _DynamicBackgroundState extends State<_DynamicBackground> {
-  Color? dominantColor;
+class _DynamicBackgroundState extends State<_DynamicBackground>
+    with TickerProviderStateMixin {
+  late final AnimationController _motion;
+  late final AnimationController _paletteAnim;
+  late List<Color> _fromColors;
+  late List<Color> _toColors;
 
   @override
   void initState() {
     super.initState();
+    final seed = _deriveFallbackPalette(widget.fallbackColor);
+    _fromColors = seed;
+    _toColors = seed;
+    _motion = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 16),
+    );
+    _paletteAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 950),
+      value: 1.0,
+    );
+    _syncMotion();
     _updatePalette();
   }
 
   @override
   void didUpdateWidget(covariant _DynamicBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.isPlaying != widget.isPlaying ||
+        oldWidget.reducedMotion != widget.reducedMotion) {
+      _syncMotion();
+    }
     if (oldWidget.imageUrl != widget.imageUrl) {
-      dominantColor = null;
       _updatePalette();
+    } else if (oldWidget.fallbackColor != widget.fallbackColor &&
+        widget.imageUrl.isEmpty) {
+      _setPalette(_deriveFallbackPalette(widget.fallbackColor));
     }
   }
 
+  void _syncMotion() {
+    if (widget.reducedMotion || !widget.isPlaying) {
+      _motion.stop(canceled: false);
+    } else if (!_motion.isAnimating) {
+      _motion.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    _paletteAnim.dispose();
+    super.dispose();
+  }
+
+  /// Ensures extracted cover colors feel lush and luminous like Apple Music,
+  /// even for mostly-black or high-contrast albums (e.g. yellow + black).
+  Color _liftGlowColor(Color raw, {double minL = 0.24, double maxL = 0.48}) {
+    final hsl = HSLColor.fromColor(raw);
+    final sat = hsl.saturation < 0.08
+        ? hsl.saturation
+        : (hsl.saturation * 1.18).clamp(0.32, 0.92);
+    final light = hsl.lightness.clamp(minL, maxL);
+    return hsl.withSaturation(sat).withLightness(light).toColor();
+  }
+
+  List<Color> _deriveFallbackPalette(Color base) {
+    final hsl = HSLColor.fromColor(_liftGlowColor(base, minL: 0.26, maxL: 0.42));
+    return [
+      hsl.toColor(),
+      hsl.withHue((hsl.hue + 34) % 360).withLightness(0.32).toColor(),
+      hsl.withHue((hsl.hue + 320) % 360).withLightness(0.22).toColor(),
+      hsl.withHue((hsl.hue + 18) % 360).withLightness(0.14).toColor(),
+    ];
+  }
+
+  void _setPalette(List<Color> next) {
+    if (!mounted) return;
+    _fromColors = _currentBlendedColors();
+    _toColors = next;
+    if (widget.reducedMotion) {
+      _paletteAnim.value = 1.0;
+    } else {
+      _paletteAnim.forward(from: 0.0);
+    }
+  }
+
+  List<Color> _currentBlendedColors() {
+    final curved = Curves.easeOutCubic.transform(_paletteAnim.value);
+    return List<Color>.generate(
+      4,
+      (i) => Color.lerp(_fromColors[i], _toColors[i], curved) ?? _toColors[i],
+    );
+  }
+
   Future<void> _updatePalette() async {
-    if (widget.imageUrl.isEmpty) return;
+    if (widget.imageUrl.isEmpty) {
+      _setPalette(_deriveFallbackPalette(widget.fallbackColor));
+      return;
+    }
     try {
       final palette = await PaletteGenerator.fromImageProvider(
         NetworkImage(widget.imageUrl),
-        maximumColorCount: 16,
+        maximumColorCount: 24,
       );
-      if (mounted) {
-        setState(() => dominantColor = palette.dominantColor?.color);
+      if (!mounted) return;
+
+      final candidates = <Color>[
+        if (palette.vibrantColor != null) palette.vibrantColor!.color,
+        if (palette.lightVibrantColor != null)
+          palette.lightVibrantColor!.color,
+        if (palette.darkVibrantColor != null) palette.darkVibrantColor!.color,
+        if (palette.mutedColor != null) palette.mutedColor!.color,
+        if (palette.lightMutedColor != null) palette.lightMutedColor!.color,
+        if (palette.dominantColor != null) palette.dominantColor!.color,
+      ];
+
+      // Prioritize genuinely saturated colors so black/white album art doesn't flatten the glow.
+      final vibrant = candidates
+          .where((c) => HSLColor.fromColor(c).saturation >= 0.22)
+          .toList();
+      final source = vibrant.isNotEmpty ? vibrant : candidates;
+
+      if (source.isEmpty) {
+        _setPalette(_deriveFallbackPalette(widget.fallbackColor));
+        return;
       }
+
+      final c0 = _liftGlowColor(source[0], minL: 0.30, maxL: 0.48);
+      final c1 = _liftGlowColor(
+        source.length > 1
+            ? source[1]
+            : HSLColor.fromColor(c0)
+                .withHue((HSLColor.fromColor(c0).hue + 38) % 360)
+                .toColor(),
+        minL: 0.24,
+        maxL: 0.44,
+      );
+      final c2 = _liftGlowColor(
+        source.length > 2
+            ? source[2]
+            : HSLColor.fromColor(c0)
+                .withHue((HSLColor.fromColor(c0).hue + 318) % 360)
+                .toColor(),
+        minL: 0.18,
+        maxL: 0.36,
+      );
+      final c3 = _liftGlowColor(
+        palette.darkVibrantColor?.color ??
+            palette.darkMutedColor?.color ??
+            source.last,
+        minL: 0.10,
+        maxL: 0.22,
+      );
+
+      _setPalette([c0, c1, c2, c3]);
     } catch (_) {
-      // Keep fallback theme color.
+      _setPalette(_deriveFallbackPalette(widget.fallbackColor));
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final color = dominantColor ?? widget.fallbackColor;
-    return Container(
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_motion, _paletteAnim]),
+        builder: (context, _) {
+          final colors = _currentBlendedColors();
+          final p = _motion.value * math.pi * 2;
+          final w1 = math.sin(p);
+          final w2 = math.cos(p);
+          final w3 = math.sin(p * 2 + 0.9);
+          final w4 = math.cos(p * 1.0 + 2.1);
+
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment(-0.8 + 0.25 * w2, -1.0),
+                end: Alignment(0.8 + 0.2 * w1, 1.0),
+                colors: [
+                  Color.lerp(colors[3], colors[1], 0.55)!,
+                  colors[3],
+                  Color.lerp(colors[3], Colors.black, 0.42)!,
+                ],
+              ),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Blob 1: Primary vivid upper-right shifting aurora
+                _AuroraBlob(
+                  alignment: Alignment(0.55 + 0.42 * w1, -0.45 + 0.34 * w2),
+                  radius: 1.05 + 0.14 * w3,
+                  color: colors[0].withValues(alpha: 0.72),
+                ),
+                // Blob 2: Secondary lush mid-left glow behind artwork
+                _AuroraBlob(
+                  alignment: Alignment(-0.62 + 0.36 * w2, -0.10 + 0.40 * w1),
+                  radius: 0.98 + 0.12 * math.cos(p * 2),
+                  color: colors[1].withValues(alpha: 0.66),
+                ),
+                // Blob 3: Deep contrasting lower-right warmth
+                _AuroraBlob(
+                  alignment: Alignment(0.32 + 0.44 * w4, 0.68 + 0.22 * w2),
+                  radius: 1.02 + 0.10 * w1,
+                  color: colors[2].withValues(alpha: 0.64),
+                ),
+                // Blob 4: Subtle breathing core wash sweeping across center
+                _AuroraBlob(
+                  alignment: Alignment(-0.12 + 0.50 * w3, 0.32 + 0.38 * w4),
+                  radius: 0.88 + 0.16 * w2,
+                  color: colors[0].withValues(alpha: 0.36),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _AuroraBlob extends StatelessWidget {
+  final Alignment alignment;
+  final double radius;
+  final Color color;
+
+  const _AuroraBlob({
+    required this.alignment,
+    required this.radius,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [color.withValues(alpha: 0.85), Colors.black],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+        gradient: RadialGradient(
+          center: alignment,
+          radius: radius,
+          colors: [
+            color,
+            color.withValues(alpha: color.a * 0.46),
+            color.withValues(alpha: 0.0),
+          ],
+          stops: const [0.0, 0.48, 1.0],
         ),
       ),
     );
@@ -4119,6 +4429,7 @@ class _DesktopStageTab extends StatelessWidget {
   final IconData icon;
   final bool selected;
   final Color accent;
+  final bool compact;
   final VoidCallback onTap;
 
   const _DesktopStageTab({
@@ -4126,6 +4437,7 @@ class _DesktopStageTab extends StatelessWidget {
     required this.icon,
     required this.selected,
     required this.accent,
+    this.compact = false,
     required this.onTap,
   });
 
@@ -4141,11 +4453,14 @@ class _DesktopStageTab extends StatelessWidget {
           duration: reducedMotion
               ? Duration.zero
               : const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 10 : 14,
+            vertical: compact ? 6 : 8,
+          ),
           decoration: BoxDecoration(
             color: selected
-                ? accent.withValues(alpha: 0.28)
-                : Colors.white.withValues(alpha: 0.06),
+                ? Colors.white.withValues(alpha: 0.22)
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(OasisRadii.pill),
           ),
           child: Row(
@@ -4153,15 +4468,15 @@ class _DesktopStageTab extends StatelessWidget {
             children: [
               Icon(
                 icon,
-                size: 16,
+                size: compact ? 15 : 16,
                 color: selected ? Colors.white : Colors.white60,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
                   color: selected ? Colors.white : Colors.white60,
-                  fontSize: 13,
+                  fontSize: compact ? 11.5 : 13,
                   fontWeight: FontWeight.w700,
                 ),
               ),

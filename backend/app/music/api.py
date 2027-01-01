@@ -1,8 +1,11 @@
+import asyncio
+import io
 import json
 import mimetypes
 import os
 import re
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path as FilePath
 from typing import Annotated
@@ -217,6 +220,44 @@ async def delete_uploaded_track(
 
 _COVER_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 _COVER_PRIORITY_WORDS = ("cover", "folder", "front", "album", "art", "jacket", "sleeve")
+_COVER_THUMB_CACHE: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
+_COVER_THUMB_CACHE_MAX = 160
+
+
+def _snap_cover_width(w: int | None) -> int | None:
+    if w is None:
+        return None
+    if w <= 180:
+        return 160
+    if w <= 420:
+        return 360
+    return 800
+
+
+def _resize_cover_sync(raw: bytes, max_dim: int, fallback_ct: str) -> tuple[bytes, str]:
+    try:
+        from PIL import Image
+    except ImportError:
+        return raw, fallback_ct
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            if max(img.size) <= max_dim:
+                return raw, fallback_ct
+            img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            has_alpha = img.mode in ("RGBA", "LA") or (
+                img.mode == "P" and "transparency" in img.info
+            )
+            if has_alpha:
+                img.save(out, format="WEBP", quality=82, method=4)
+                return out.getvalue(), "image/webp"
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            q = 78 if max_dim <= 160 else (84 if max_dim <= 360 else 88)
+            img.save(out, format="JPEG", quality=q, optimize=True)
+            return out.getvalue(), "image/jpeg"
+    except Exception:
+        return raw, fallback_ct
 
 
 def _pick_best_cover_url(identifier: str, files: list[dict]) -> str | None:
@@ -274,9 +315,24 @@ def _pick_best_cover_url(identifier: str, files: list[dict]) -> str | None:
 @router.get("/cover/{identifier}")
 async def proxy_cover(
         identifier: Annotated[str, Path(min_length=1)],
+        w: Annotated[int | None, Query(ge=64, le=1200)] = None,
 ):
     safe_id = quote(identifier, safe="")
     base_url = settings.INTERNET_ARCHIVE_BASE_URL.rstrip("/")
+    bucket = _snap_cover_width(w)
+    thumb_key = f"{identifier}:{bucket}" if bucket is not None else None
+    if thumb_key and thumb_key in _COVER_THUMB_CACHE:
+        cached_bytes, cached_ct = _COVER_THUMB_CACHE.pop(thumb_key)
+        _COVER_THUMB_CACHE[thumb_key] = (cached_bytes, cached_ct)
+        return Response(
+            content=cached_bytes,
+            media_type=cached_ct,
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "Access-Control-Allow-Origin": "*",
+            },
+        )
+
     cache_key = f"ia_cover_v2:{identifier}"
     resolved_url: str | None = None
     cached_hit = False
@@ -323,6 +379,14 @@ async def proxy_cover(
                     )
                 data = await resp.read()
                 content_type = resp.headers.get("Content-Type", "image/jpeg")
+                if bucket is not None:
+                    data, content_type = await asyncio.to_thread(
+                        _resize_cover_sync, data, bucket, content_type
+                    )
+                    if thumb_key:
+                        _COVER_THUMB_CACHE[thumb_key] = (data, content_type)
+                        while len(_COVER_THUMB_CACHE) > _COVER_THUMB_CACHE_MAX:
+                            _COVER_THUMB_CACHE.popitem(last=False)
                 return Response(
                     content=data,
                     media_type=content_type,

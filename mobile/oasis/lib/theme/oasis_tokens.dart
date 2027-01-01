@@ -455,7 +455,16 @@ class OasisArtwork extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.oasis;
     final baseColor = fallbackColor ?? p.accent;
-    final resolved = ApiService.resolveCoverUrl(url);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final physicalPx = size * dpr.clamp(1.0, 2.0);
+    // Request small thumbnails for tiny rows, medium for cards, full-res for large hero art.
+    final int? requestWidth =
+        physicalPx <= 160 ? 160 : (physicalPx <= 360 ? 360 : null);
+    final int decodeWidth = (size * dpr).round().clamp(64, 1200);
+    final FilterQuality quality = size <= 72
+        ? FilterQuality.low
+        : (size >= 240 ? FilterQuality.high : FilterQuality.medium);
+    final resolved = ApiService.resolveCoverUrl(url, width: requestWidth);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -469,7 +478,8 @@ class OasisArtwork extends StatelessWidget {
               Image.network(
                 resolved,
                 fit: BoxFit.cover,
-                filterQuality: FilterQuality.medium,
+                cacheWidth: decodeWidth,
+                filterQuality: quality,
                 errorBuilder: (_, __, ___) => _fallback(url, baseColor, p),
               )
             else

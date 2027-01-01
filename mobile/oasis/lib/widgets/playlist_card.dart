@@ -29,13 +29,17 @@ class PlaylistCollageArtwork extends StatelessWidget {
     final p = context.oasis;
     final resolved = <String>[];
     final seen = <String>{};
+    final int reqWidth = size <= 160 ? 160 : 360;
     if (playlist.coverImage.isNotEmpty) {
-      final u = ApiService.resolveCoverUrl(playlist.coverImage);
+      final u = ApiService.resolveCoverUrl(
+        playlist.coverImage,
+        width: reqWidth,
+      );
       if (u.isNotEmpty && seen.add(u)) resolved.add(u);
     }
     for (final raw in coverUrls) {
       if (raw.isEmpty) continue;
-      final u = ApiService.resolveCoverUrl(raw);
+      final u = ApiService.resolveCoverUrl(raw, width: 160);
       if (u.isNotEmpty && seen.add(u)) {
         resolved.add(u);
         if (resolved.length >= 4) break;

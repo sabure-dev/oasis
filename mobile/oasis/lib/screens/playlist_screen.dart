@@ -64,7 +64,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   }
 
   void _sampleLeadCover(String url) {
-    final resolved = ApiService.resolveCoverUrl(url);
+    final resolved = ApiService.resolveCoverUrl(url, width: 160);
     if (resolved.isEmpty || resolved == _lastCoverSampled) return;
     _lastCoverSampled = resolved;
     PaletteGenerator.fromImageProvider(
