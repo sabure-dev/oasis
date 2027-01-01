@@ -850,6 +850,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                 player: player,
                                 track: track,
                                 resolvedCover: resolvedCover,
+                                backdropCover: backdropCover,
                                 accentColor: accentColor,
                                 fadeDuration: fadeDuration,
                                 reducedMotion: reducedMotion,
@@ -1105,45 +1106,18 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                                       _isScrubbing ? 0.25 : 1.0,
                                                   child: Stack(
                                                     alignment: Alignment.center,
+                                                    clipBehavior: Clip.none,
                                                     children: [
-                                                      // Soft ambient spatial halo while playing
-                                                      AnimatedContainer(
-                                                        duration: reducedMotion
-                                                            ? Duration.zero
-                                                            : const Duration(
-                                                                milliseconds:
-                                                                    520,
-                                                              ),
-                                                        width: player.isPlaying
-                                                            ? 330
-                                                            : 240,
-                                                        height: player.isPlaying
-                                                            ? 330
-                                                            : 240,
-                                                        decoration:
-                                                            BoxDecoration(
-                                                          shape:
-                                                              BoxShape.circle,
-                                                          boxShadow: [
-                                                            BoxShadow(
-                                                              color: accentColor
-                                                                  .withValues(
-                                                                alpha: player
-                                                                        .isPlaying
-                                                                    ? 0.34
-                                                                    : 0.08,
-                                                              ),
-                                                              blurRadius: player
-                                                                      .isPlaying
-                                                                  ? 95
-                                                                  : 45,
-                                                              spreadRadius: player
-                                                                      .isPlaying
-                                                                  ? 14
-                                                                  : 0,
-                                                            ),
-                                                          ],
-                                                        ),
+                                                      // Living artwork-matched backlight glow right behind cover
+                                                      _ArtworkBacklightGlow(
+                                                        coverUrl: backdropCover,
+                                                        size: 320,
+                                                        fallbackColor:
+                                                            accentColor,
+                                                        isPlaying:
+                                                            player.isPlaying,
+                                                        reducedMotion:
+                                                            reducedMotion,
                                                       ),
                                                       AnimatedScale(
                                                         key: const Key(
@@ -1671,6 +1645,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
     required PlayerProvider player,
     required Track track,
     required String resolvedCover,
+    required String backdropCover,
     required Color accentColor,
     required Duration fadeDuration,
     required bool reducedMotion,
@@ -1719,33 +1694,16 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                               Flexible(
                                 child: Stack(
                                   alignment: Alignment.center,
-                                children: [
-                                  AnimatedContainer(
-                                    duration: reducedMotion
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 520),
-                                    width: player.isPlaying
-                                        ? artSize * 0.96
-                                        : artSize * 0.72,
-                                    height: player.isPlaying
-                                        ? artSize * 0.96
-                                        : artSize * 0.72,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: accentColor.withValues(
-                                            alpha:
-                                                player.isPlaying ? 0.36 : 0.10,
-                                          ),
-                                          blurRadius:
-                                              player.isPlaying ? 110 : 48,
-                                          spreadRadius:
-                                              player.isPlaying ? 18 : 0,
-                                        ),
-                                      ],
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    // Living artwork-matched backlight glow right behind the cover
+                                    _ArtworkBacklightGlow(
+                                      coverUrl: backdropCover,
+                                      size: artSize,
+                                      fallbackColor: accentColor,
+                                      isPlaying: player.isPlaying,
+                                      reducedMotion: reducedMotion,
                                     ),
-                                  ),
                                   AnimatedScale(
                                     scale: reducedMotion
                                         ? 1.0
@@ -3634,6 +3592,136 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _ArtworkBacklightGlow extends StatefulWidget {
+  final String coverUrl;
+  final double size;
+  final Color fallbackColor;
+  final bool isPlaying;
+  final bool reducedMotion;
+
+  const _ArtworkBacklightGlow({
+    required this.coverUrl,
+    required this.size,
+    required this.fallbackColor,
+    required this.isPlaying,
+    required this.reducedMotion,
+  });
+
+  @override
+  State<_ArtworkBacklightGlow> createState() => _ArtworkBacklightGlowState();
+}
+
+class _ArtworkBacklightGlowState extends State<_ArtworkBacklightGlow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 4200),
+    );
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ArtworkBacklightGlow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isPlaying != widget.isPlaying ||
+        oldWidget.reducedMotion != widget.reducedMotion) {
+      _sync();
+    }
+  }
+
+  void _sync() {
+    if (widget.reducedMotion || !widget.isPlaying) {
+      _pulse.stop(canceled: false);
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fallbackGlow = Container(
+      width: widget.size,
+      height: widget.size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(32),
+        gradient: RadialGradient(
+          colors: [
+            widget.fallbackColor.withValues(alpha: 0.72),
+            widget.fallbackColor.withValues(alpha: 0.0),
+          ],
+        ),
+      ),
+    );
+
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _pulse,
+          builder: (context, child) {
+            final t = Curves.easeInOutSine.transform(_pulse.value);
+            final scale = widget.isPlaying ? (1.08 + 0.10 * t) : 0.96;
+            final opacity = widget.isPlaying ? (0.68 + 0.22 * t) : 0.34;
+            return Transform.translate(
+              offset: Offset(0, widget.isPlaying ? 12 + 4 * t : 6),
+              child: Transform.scale(
+                scale: scale,
+                child: AnimatedOpacity(
+                  duration: widget.reducedMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 420),
+                  opacity: opacity,
+                  child: child,
+                ),
+              ),
+            );
+          },
+          child: SizedBox(
+            width: widget.size,
+            height: widget.size,
+            child: widget.coverUrl.isNotEmpty
+                ? ColorFiltered(
+                    colorFilter: const ColorFilter.matrix(
+                      <double>[
+                        1.45, -0.22, -0.22, 0, 0,
+                        -0.22, 1.45, -0.22, 0, 0,
+                        -0.22, -0.22, 1.45, 0, 0,
+                        0, 0, 0, 1, 0,
+                      ],
+                    ),
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: 48,
+                        sigmaY: 48,
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(30),
+                        child: Image.network(
+                          widget.coverUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => fallbackGlow,
+                        ),
+                      ),
+                    ),
+                  )
+                : fallbackGlow,
+          ),
+        ),
       ),
     );
   }
