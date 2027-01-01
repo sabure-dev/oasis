@@ -12,8 +12,10 @@ import 'package:oasis/models/track.dart';
 import 'package:oasis/services/api_service.dart';
 import 'package:oasis/services/audio_cache.dart';
 import 'package:oasis/services/audio_player_handler.dart';
+import 'package:oasis/services/equalizer_service.dart';
 import 'package:oasis/services/local_audio_store.dart';
 import 'package:oasis/services/local_store.dart';
+import 'package:oasis/services/mac_menu_bar_bridge.dart';
 import 'package:oasis/services/media_session.dart';
 import 'package:oasis/services/storage_backend.dart';
 
@@ -528,6 +530,24 @@ class PlayerProvider with ChangeNotifier {
   void _init() {
     _loadLocalPlaylists();
     _uploadedTracks = store.getCachedUploads();
+    unawaited(EqualizerService.instance.init());
+
+    registerMacMenuBarHandlers(
+      onPlayPause: () {
+        if (_currentTrack == null) return;
+        if (_isPlaying) {
+          pause();
+        } else {
+          resume();
+        }
+      },
+      onPrevious: playPrevious,
+      onNext: () => playNext(),
+      onToggleFavorite: () {
+        final track = _currentTrack;
+        if (track != null) toggleFavorite(track);
+      },
+    );
 
     _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
       if (results.contains(ConnectivityResult.none)) {
@@ -1669,6 +1689,27 @@ class PlayerProvider with ChangeNotifier {
     _recentTracks.clear();
     _lastError = null;
     await _loadLocalPlaylists();
+  }
+
+  String _lastMenuBarSig = '';
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    final t = _currentTrack;
+    final fav = t != null && isFavorite(t);
+    final sig = '${t?.id ?? ''}|$_isPlaying|$fav';
+    if (sig != _lastMenuBarSig) {
+      _lastMenuBarSig = sig;
+      unawaited(
+        updateMacMenuBarState(
+          title: t?.title ?? '',
+          artist: t?.artist ?? '',
+          isPlaying: _isPlaying,
+          isFavorite: fav,
+        ),
+      );
+    }
   }
 
   @override

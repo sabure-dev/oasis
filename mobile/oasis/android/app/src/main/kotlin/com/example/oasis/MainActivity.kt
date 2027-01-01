@@ -3,6 +3,7 @@ package com.example.oasis
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -14,12 +15,15 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import kotlin.math.roundToInt
 
 class MainActivity : AudioServiceActivity() {
     private val notifChannelName = "com.oasis.music/notifications"
     private val updaterChannelName = "com.oasis.music/updater"
+    private val eqChannelName = "com.oasis.music/equalizer"
     private val requestCodeNotifications = 1001
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var equalizer: Equalizer? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -50,6 +54,50 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(messenger, eqChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "apply" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val bandsDb = call.argument<List<Double>>("bandsDb") ?: emptyList()
+                        result.success(applyEqualizer(enabled, bandsDb))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun applyEqualizer(enabled: Boolean, bandsDb: List<Double>): Boolean {
+        return try {
+            val eq = equalizer ?: Equalizer(0, 0).also { equalizer = it }
+            eq.enabled = enabled
+            if (enabled && bandsDb.isNotEmpty()) {
+                val count = eq.numberOfBands.toInt()
+                val range = eq.bandLevelRange
+                val minLevel = range[0].toInt()
+                val maxLevel = range[1].toInt()
+                for (i in 0 until count) {
+                    val mappedIdx = if (count <= 1) 0 else
+                        ((i.toDouble() / (count - 1)) * (bandsDb.size - 1)).roundToInt()
+                    val db = bandsDb[mappedIdx.coerceIn(0, bandsDb.size - 1)]
+                    // Convert dB (-12..+12) to millibels, clamped to device range
+                    val mb = (db * 100.0).roundToInt().coerceIn(minLevel, maxLevel)
+                    eq.setBandLevel(i.toShort(), mb.toShort())
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            equalizer?.release()
+        } catch (_: Exception) {}
+        equalizer = null
+        super.onDestroy()
     }
 
     private fun installApk(filePath: String, result: MethodChannel.Result) {

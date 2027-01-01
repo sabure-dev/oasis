@@ -11,6 +11,7 @@ import 'package:oasis/services/audio_cache.dart';
 import 'package:oasis/services/playlist_io.dart';
 import 'package:oasis/services/storage_backend.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
+import 'package:oasis/widgets/equalizer_sheet.dart';
 import 'package:oasis/widgets/glass_card.dart';
 import 'package:oasis/widgets/update_dialog.dart';
 import 'package:provider/provider.dart';
@@ -474,6 +475,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         builder: (_) => const ThemeSelectionScreen(),
                       ),
                     ),
+                  ),
+                  Divider(color: p.border, height: 1),
+                  _SettingsRow(
+                    icon: Icons.tune_rounded,
+                    title: 'Equalizer',
+                    subtitle: '5-band presets & Bass Boost',
+                    onTap: () => EqualizerSheet.show(context),
                   ),
                   Divider(color: p.border, height: 1),
                   Consumer<PlayerProvider>(

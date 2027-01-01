@@ -8,7 +8,9 @@ import 'package:oasis/providers/player_provider.dart';
 import 'package:oasis/providers/theme_provider.dart';
 import 'package:oasis/services/api_service.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
+import 'package:oasis/widgets/equalizer_sheet.dart';
 import 'package:oasis/widgets/lyrics_view.dart';
+import 'package:oasis/widgets/similar_tracks_sheet.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:provider/provider.dart';
 
@@ -2140,6 +2142,37 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                     onTap: () =>
                                         setState(() => _desktopRightTab = 1),
                                   ),
+                                  const Spacer(),
+                                  IconButton(
+                                    tooltip: 'Similar tracks',
+                                    constraints: const BoxConstraints(
+                                      minWidth: 34,
+                                      minHeight: 34,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    icon: const Icon(
+                                      Icons.radar_rounded,
+                                      color: Colors.white70,
+                                      size: 19,
+                                    ),
+                                    onPressed: () =>
+                                        SimilarTracksSheet.show(context, track),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Equalizer',
+                                    constraints: const BoxConstraints(
+                                      minWidth: 34,
+                                      minHeight: 34,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    icon: const Icon(
+                                      Icons.tune_rounded,
+                                      color: Colors.white70,
+                                      size: 19,
+                                    ),
+                                    onPressed: () =>
+                                        EqualizerSheet.show(context),
+                                  ),
                                 ],
                               ),
                             ),
@@ -2266,6 +2299,36 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                     ),
                   ),
                   Divider(color: p.border, height: 14),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(Icons.radar_rounded, color: p.accent),
+                    title: Text(
+                      'Similar tracks',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    subtitle: Text(
+                      'Discover songs like "${track.title}"',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.textSecondary),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      SimilarTracksSheet.show(context, track);
+                    },
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(Icons.tune_rounded, color: p.textSecondary),
+                    title: Text(
+                      'Equalizer',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      EqualizerSheet.show(context);
+                    },
+                  ),
                   ListTile(
                     dense: true,
                     leading: Icon(Icons.speed_rounded, color: p.textSecondary),
