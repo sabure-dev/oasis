@@ -40,9 +40,10 @@ class Settings(BaseSettings):
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
 
-    # HTTPS email provider (recommended on Render Free where SMTP ports 25/465/587 are blocked)
-    RESEND_API_KEY: str = ""
-    EMAIL_FROM: str = "Oasis <onboarding@resend.dev>"
+    # HTTPS email provider (works on Render Free where SMTP ports 25/465/587 are blocked)
+    BREVO_API_KEY: str = ""
+    EMAIL_FROM: str = ""
+    EMAIL_FROM_NAME: str = "Oasis"
 
     FRONTEND_URL: str = "http://localhost:8085"
     BACKEND_PUBLIC_URL: str = "http://localhost:8000"
