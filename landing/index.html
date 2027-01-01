@@ -16,7 +16,7 @@
     (function () {
       var s = location.search || "";
       var h = location.hash || "";
-      if (/(access_token|refresh_token|magic_token)=/.test(s + h)) {
+      if (/(access_token|refresh_token|magic_token|qr)=/.test(s + h)) {
         location.replace("./app/" + s + h);
       }
     })();

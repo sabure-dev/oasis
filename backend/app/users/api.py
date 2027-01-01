@@ -201,13 +201,43 @@ async def oauth_callback(
 ):
     tokens, is_mobile = await service.handle_oauth_callback(provider, code, state)
     if is_mobile:
-        dest = (
+        app_url = (
             f"oasis://auth"
             f"#access_token={tokens.access_token}&refresh_token={tokens.refresh_token or ''}"
         )
-    else:
-        dest = (
+        web_url = (
             f"{settings.FRONTEND_URL.rstrip('/')}"
             f"/#access_token={tokens.access_token}&refresh_token={tokens.refresh_token or ''}"
         )
+        html = f"""<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Open Oasis</title>
+    <meta http-equiv="refresh" content="0;url={app_url}" />
+    <style>
+      body {{ font-family: -apple-system, BlinkMacSystemFont, sans-serif; background:#0d0d10; color:#f3f3f5; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; padding:24px; text-align:center; }}
+      .card {{ max-width:360px; }}
+      p {{ color:#9a9aa6; font-size:14px; line-height:1.5; }}
+      a {{ display:block; margin-top:14px; padding:12px 18px; border-radius:999px; text-decoration:none; font-weight:700; font-size:14px; }}
+      .primary {{ background:#68c7b8; color:#0b1917; }}
+      .secondary {{ border:1px solid rgba(255,255,255,.18); color:#f3f3f5; }}
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h2>Signed in to Oasis</h2>
+      <p>Returning to the app… If it didn’t open automatically, tap below:</p>
+      <a class="primary" href="{app_url}">Open Oasis App</a>
+      <a class="secondary" href="{web_url}">Continue in Browser</a>
+    </div>
+    <script>setTimeout(function(){{ window.location.href = {app_url!r}; }}, 120);</script>
+  </body>
+</html>"""
+        return HTMLResponse(content=html)
+    dest = (
+        f"{settings.FRONTEND_URL.rstrip('/')}"
+        f"/#access_token={tokens.access_token}&refresh_token={tokens.refresh_token or ''}"
+    )
     return RedirectResponse(url=dest, status_code=302)

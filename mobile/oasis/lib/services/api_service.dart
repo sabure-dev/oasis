@@ -1,6 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:oasis/services/auth_token_storage.dart';
 import 'package:oasis/models/auth_models.dart';
 import 'package:oasis/models/track.dart';
 import 'package:oasis/models/user.dart';
@@ -77,7 +77,7 @@ class ApiService {
   factory ApiService() => instance;
 
   static const String _envBaseUrl = String.fromEnvironment('BACKEND_URL');
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final AuthTokenStorage _storage = AuthTokenStorage.instance;
   late final Dio _dio;
   late final Dio _refreshDio;
 

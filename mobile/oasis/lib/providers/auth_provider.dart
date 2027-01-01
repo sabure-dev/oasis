@@ -3,14 +3,14 @@ import 'dart:convert';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:oasis/services/auth_token_storage.dart';
 import 'package:oasis/models/user.dart';
 import 'package:oasis/services/api_service.dart';
 import 'package:oasis/services/browser_redirect.dart';
 
 class AuthProvider extends ChangeNotifier {
   final ApiService _apiService = ApiService.instance;
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final AuthTokenStorage _storage = AuthTokenStorage.instance;
 
   bool _isAuthenticated = false;
   User? _currentUser;
