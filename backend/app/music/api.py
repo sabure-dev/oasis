@@ -21,6 +21,7 @@ from music.dependencies import get_music_service
 from music.models import UserSyncState
 from music.schemas import TrackBase, PlaylistResponse, PlaylistCreate
 from music.service import MusicService
+from redis_client import redis_client
 
 router = APIRouter(prefix="/music", tags=["Music"])
 
@@ -214,16 +215,107 @@ async def delete_uploaded_track(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+_COVER_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+_COVER_PRIORITY_WORDS = ("cover", "folder", "front", "album", "art", "jacket", "sleeve")
+
+
+def _pick_best_cover_url(identifier: str, files: list[dict]) -> str | None:
+    """Selects the highest-quality real uploaded cover art from IA metadata.
+
+    Skips auto-generated waveform/spectrogram derivatives and tiny `__ia_thumb.jpg`
+    tiles so clients render crisp original artwork (or clean colored placeholders
+    instead of pixelated black-and-white waveform blobs).
+    """
+    candidates: list[tuple[int, int, str]] = []
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        name = str(f.get("name") or "")
+        if not name:
+            continue
+        lower = name.lower()
+        if not lower.endswith(_COVER_EXTS):
+            continue
+        base = lower.rsplit("/", 1)[-1]
+        if base in ("__ia_thumb.jpg", "__ia_thumb.png"):
+            continue
+        if "_spectrogram" in base or "_waveform" in base or base.startswith("thumb_"):
+            continue
+        source = str(f.get("source") or "").lower()
+        fmt = str(f.get("format") or "").lower()
+        if source != "original":
+            continue
+        if fmt in ("item tile", "spectrogram", "thumbnail"):
+            continue
+        try:
+            size = int(f.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        # Ignore tiny corrupt/spacer images
+        if 0 < size < 4096:
+            continue
+        # Rank named cover files first, then larger originals (cap preference at ~3MB)
+        priority = 1 if any(w in base for w in _COVER_PRIORITY_WORDS) else 0
+        if fmt == "item image":
+            priority = max(priority, 2)
+        if lower.endswith((".jpg", ".jpeg", ".webp")):
+            priority += 1  # slight preference for photographic JPEGs/WebPs
+        candidates.append((priority, min(size, 3_000_000), name))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    best_name = candidates[0][2]
+    encoded_path = "/".join(quote(part, safe="") for part in best_name.split("/"))
+    safe_id = quote(identifier, safe="")
+    return f"{settings.INTERNET_ARCHIVE_BASE_URL.rstrip('/')}/download/{safe_id}/{encoded_path}"
+
+
 @router.get("/cover/{identifier}")
 async def proxy_cover(
         identifier: Annotated[str, Path(min_length=1)],
 ):
     safe_id = quote(identifier, safe="")
-    url = f"{settings.INTERNET_ARCHIVE_BASE_URL.rstrip('/')}/services/img/{safe_id}"
-    timeout = aiohttp.ClientTimeout(total=10)
+    base_url = settings.INTERNET_ARCHIVE_BASE_URL.rstrip("/")
+    cache_key = f"ia_cover_v2:{identifier}"
+    resolved_url: str | None = None
+    cached_hit = False
+
+    try:
+        cached = await redis_client.get(cache_key)
+        if cached is not None:
+            cached_hit = True
+            resolved_url = None if cached == "NONE" else cached
+    except Exception:
+        pass
+
+    timeout = aiohttp.ClientTimeout(total=12)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url, allow_redirects=True) as resp:
+            if not cached_hit:
+                meta_url = f"{base_url}/metadata/{safe_id}/files"
+                async with session.get(meta_url, allow_redirects=True) as meta_resp:
+                    if meta_resp.status == 200:
+                        payload = await meta_resp.json(content_type=None)
+                        files = payload.get("result") if isinstance(payload, dict) else []
+                        if isinstance(files, list):
+                            resolved_url = _pick_best_cover_url(identifier, files)
+                try:
+                    await redis_client.set(
+                        cache_key,
+                        resolved_url if resolved_url else "NONE",
+                        ex=86400,
+                    )
+                except Exception:
+                    pass
+
+            if not resolved_url:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="No original album cover available",
+                )
+
+            async with session.get(resolved_url, allow_redirects=True) as resp:
                 if resp.status != 200:
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
@@ -239,6 +331,8 @@ async def proxy_cover(
                         "Access-Control-Allow-Origin": "*",
                     },
                 )
+    except HTTPException:
+        raise
     except aiohttp.ClientError:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

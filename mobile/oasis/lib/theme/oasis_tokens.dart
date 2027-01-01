@@ -419,6 +419,38 @@ class OasisArtwork extends StatelessWidget {
     this.overlay,
   });
 
+  static const List<(Color, Color)> _placeholderPalettes = [
+    (Color(0xFF284B63), Color(0xFF162531)), // Deep slate ocean
+    (Color(0xFF5E3A4C), Color(0xFF281922)), // Dusty rosewood
+    (Color(0xFF315C4D), Color(0xFF162B24)), // Forest sage
+    (Color(0xFF6B4D3B), Color(0xFF2D2018)), // Espresso sand
+    (Color(0xFF3E4470), Color(0xFF1D2036)), // Twilight indigo
+    (Color(0xFF6A4832), Color(0xFF2C1D14)), // Terracotta clay
+    (Color(0xFF2E5954), Color(0xFF152927)), // Oasis teal
+    (Color(0xFF533F66), Color(0xFF231A2C)), // Velvet plum
+    (Color(0xFF5B553A), Color(0xFF262318)), // Warm olive brass
+    (Color(0xFF475569), Color(0xFF1E2530)), // Graphite blue
+  ];
+
+  (Color, Color) _pickPalette(String seed, Color fallback, OasisPalette p) {
+    if (seed.isEmpty) {
+      return (
+        fallback.withValues(alpha: p.isDark ? 0.55 : 0.42),
+        Color.lerp(fallback, p.surface, 0.72)!,
+      );
+    }
+    var hash = 0;
+    for (var i = 0; i < seed.length; i++) {
+      hash = (hash * 31 + seed.codeUnitAt(i)) & 0x7FFFFFFF;
+    }
+    final pair = _placeholderPalettes[hash % _placeholderPalettes.length];
+    if (p.isDark) return pair;
+    return (
+      Color.lerp(pair.$1, Colors.white, 0.28)!,
+      Color.lerp(pair.$2, Colors.white, 0.42)!,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.oasis;
@@ -437,10 +469,11 @@ class OasisArtwork extends StatelessWidget {
               Image.network(
                 resolved,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => _fallback(baseColor, p),
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) => _fallback(url, baseColor, p),
               )
             else
-              _fallback(baseColor, p),
+              _fallback(url, baseColor, p),
             if (overlay != null) overlay!,
           ],
         ),
@@ -448,22 +481,37 @@ class OasisArtwork extends StatelessWidget {
     );
   }
 
-  Widget _fallback(Color baseColor, OasisPalette p) {
+  Widget _fallback(String seed, Color baseColor, OasisPalette p) {
+    final colors = _pickPalette(seed, baseColor, p);
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            baseColor.withValues(alpha: p.isDark ? 0.40 : 0.28),
-            p.surfaceSoft,
-          ],
+          colors: [colors.$1, colors.$2],
         ),
       ),
-      child: Icon(
-        fallbackIcon,
-        color: baseColor.withValues(alpha: p.isDark ? 0.85 : 0.72),
-        size: (size * 0.42).clamp(18.0, 64.0),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Subtle geometric vinyl ring accent
+          Container(
+            width: size * 0.62,
+            height: size * 0.62,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.12),
+                width: (size * 0.018).clamp(1.0, 2.5),
+              ),
+            ),
+          ),
+          Icon(
+            fallbackIcon,
+            color: Colors.white.withValues(alpha: 0.72),
+            size: (size * 0.34).clamp(18.0, 56.0),
+          ),
+        ],
       ),
     );
   }
