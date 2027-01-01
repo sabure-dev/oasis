@@ -480,26 +480,30 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           const SizedBox(height: 8),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 6,
+            runSpacing: 6,
             children: recent.map((q) {
               return InputChip(
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                labelPadding: const EdgeInsets.symmetric(horizontal: 3),
                 label: Text(
                   q,
                   style: TextStyle(
                     color: p.textPrimary,
-                    fontSize: 13,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
                 avatar: Icon(
                   Icons.history_rounded,
-                  size: 16,
+                  size: 15,
                   color: p.textTertiary,
                 ),
                 deleteIcon: Icon(
                   Icons.close_rounded,
-                  size: 15,
+                  size: 14,
                   color: p.textTertiary,
                 ),
                 backgroundColor: p.surface.withValues(

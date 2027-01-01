@@ -95,6 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final user = context.watch<AuthProvider>().currentUser;
     final playlists = player.playlists;
     final recent = player.recentTracks;
+    final mostPlayed = player.mostPlayedTracks;
     final isWide = MediaQuery.sizeOf(context).width >= 720;
     final hPad = isWide ? 32.0 : 18.0;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
@@ -151,23 +152,163 @@ class _HomeScreenState extends State<HomeScreen> {
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
                     hPad,
-                    isWide ? 42 : 34,
+                    isWide ? 42 : 18,
                     hPad,
-                    16,
+                    14,
                   ),
                   sliver: SliverToBoxAdapter(
-                    child: Row(
-                      children: [
-                        if (!isWide) ...[
-                          OasisLogoMark(size: 32, accent: p.accent),
-                          const SizedBox(width: 10),
-                        ],
-                        Expanded(
-                          child: Column(
+                    child: Builder(
+                      builder: (context) {
+                        final isOffline =
+                            context.watch<AuthProvider>().isOffline ||
+                                player.backendOffline;
+                        final offlinePill = isOffline
+                            ? Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.surface.withValues(alpha: 0.72),
+                                  borderRadius:
+                                      BorderRadius.circular(OasisRadii.pill),
+                                  border: Border.all(color: p.border),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.wifi_off_rounded,
+                                      size: 12,
+                                      color: p.textSecondary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Offline',
+                                      style: TextStyle(
+                                        color: p.textSecondary,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : null;
+
+                        final surpriseBtn = (recent.isNotEmpty ||
+                                playlists.isNotEmpty ||
+                                tracks.isNotEmpty)
+                            ? IconButton(
+                                tooltip: 'Surprise me',
+                                constraints: isWide
+                                    ? null
+                                    : const BoxConstraints(
+                                        minWidth: 36,
+                                        minHeight: 36,
+                                      ),
+                                padding: isWide
+                                    ? null
+                                    : const EdgeInsets.all(6),
+                                visualDensity: isWide
+                                    ? null
+                                    : VisualDensity.compact,
+                                icon: Icon(
+                                  Icons.casino_outlined,
+                                  color: p.accent,
+                                  size: isWide ? 24 : 21,
+                                ),
+                                onPressed: () {
+                                  final seen = <String>{};
+                                  final personal = <Track>[];
+                                  for (final pl in playlists) {
+                                    for (final t
+                                        in player.getTracksForPlaylist(pl)) {
+                                      if (seen.add(t.id)) personal.add(t);
+                                    }
+                                  }
+                                  for (final t in recent) {
+                                    if (seen.add(t.id)) personal.add(t);
+                                  }
+                                  final pool =
+                                      personal.isNotEmpty ? personal : tracks;
+                                  if (pool.isEmpty) return;
+                                  final shuffled = List<Track>.from(pool)
+                                    ..shuffle();
+                                  player.play(
+                                    shuffled.first,
+                                    playlist: shuffled,
+                                  );
+                                },
+                              )
+                            : null;
+
+                        final searchBtn = IconButton(
+                          tooltip: 'Search',
+                          constraints: isWide
+                              ? null
+                              : const BoxConstraints(
+                                  minWidth: 36,
+                                  minHeight: 36,
+                                ),
+                          padding: isWide ? null : const EdgeInsets.all(6),
+                          visualDensity:
+                              isWide ? null : VisualDensity.compact,
+                          icon: Icon(
+                            Icons.search_rounded,
+                            color: p.textPrimary,
+                            size: isWide ? 24 : 22,
+                          ),
+                          onPressed: () => widget.onNavigateTab?.call(1),
+                        );
+
+                        final themeBtn = !isWide
+                            ? IconButton(
+                                tooltip: 'Appearance',
+                                constraints: const BoxConstraints(
+                                  minWidth: 36,
+                                  minHeight: 36,
+                                ),
+                                padding: const EdgeInsets.all(6),
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  Icons.palette_outlined,
+                                  color: p.textPrimary,
+                                  size: 21,
+                                ),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        const ThemeSelectionScreen(),
+                                  ),
+                                ),
+                              )
+                            : null;
+
+                        if (!isWide) {
+                          return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  OasisLogoMark(size: 26, accent: p.accent),
+                                  const SizedBox(width: 9),
+                                  Text(
+                                    'oasis',
+                                    style: OasisText.brand.copyWith(
+                                      color: p.textPrimary,
+                                      fontSize: 16.5,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (surpriseBtn != null) surpriseBtn,
+                                  searchBtn,
+                                  if (themeBtn != null) themeBtn,
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
                                 children: [
                                   Flexible(
                                     child: Text(
@@ -176,45 +317,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                       overflow: TextOverflow.ellipsis,
                                       style: OasisText.pageTitle.copyWith(
                                         color: p.textPrimary,
-                                        fontSize: isWide ? 36 : 30,
+                                        fontSize: 28,
                                       ),
                                     ),
                                   ),
-                                  if (context.watch<AuthProvider>().isOffline ||
-                                      player.backendOffline) ...[
+                                  if (offlinePill != null) ...[
                                     const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: p.surface.withValues(alpha: 0.72),
-                                        borderRadius: BorderRadius.circular(
-                                          OasisRadii.pill,
-                                        ),
-                                        border: Border.all(color: p.border),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.wifi_off_rounded,
-                                            size: 12,
-                                            color: p.textSecondary,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            'Offline',
-                                            style: TextStyle(
-                                              color: p.textSecondary,
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
+                                    offlinePill,
                                   ],
                                 ],
                               ),
@@ -227,56 +336,51 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ],
                             ],
-                          ),
-                        ),
-                        if (recent.isNotEmpty ||
-                            playlists.isNotEmpty ||
-                            tracks.isNotEmpty)
-                          IconButton(
-                            tooltip: 'Surprise me',
-                            icon: Icon(
-                              Icons.casino_outlined,
-                              color: p.accent,
-                            ),
-                            onPressed: () {
-                              final seen = <String>{};
-                              final personal = <Track>[];
-                              for (final pl in playlists) {
-                                for (final t in player.getTracksForPlaylist(pl)) {
-                                  if (seen.add(t.id)) personal.add(t);
-                                }
-                              }
-                              for (final t in recent) {
-                                if (seen.add(t.id)) personal.add(t);
-                              }
-                              final pool =
-                                  personal.isNotEmpty ? personal : tracks;
-                              if (pool.isEmpty) return;
-                              final shuffled = List<Track>.from(pool)
-                                ..shuffle();
-                              player.play(shuffled.first, playlist: shuffled);
-                            },
-                          ),
-                        IconButton(
-                          tooltip: 'Search',
-                          icon: Icon(Icons.search_rounded, color: p.textPrimary),
-                          onPressed: () => widget.onNavigateTab?.call(1),
-                        ),
-                        if (!isWide)
-                          IconButton(
-                            tooltip: 'Appearance',
-                            icon: Icon(
-                              Icons.palette_outlined,
-                              color: p.textPrimary,
-                            ),
-                            onPressed: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => const ThemeSelectionScreen(),
+                          );
+                        }
+
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          _greeting(),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: OasisText.pageTitle.copyWith(
+                                            color: p.textPrimary,
+                                            fontSize: 36,
+                                          ),
+                                        ),
+                                      ),
+                                      if (offlinePill != null) ...[
+                                        const SizedBox(width: 10),
+                                        offlinePill,
+                                      ],
+                                    ],
+                                  ),
+                                  if (user != null) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      user.username,
+                                      style: OasisText.subtitle
+                                          .copyWith(color: p.textSecondary),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
-                          ),
-                      ],
+                            if (surpriseBtn != null) surpriseBtn,
+                            searchBtn,
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -455,8 +559,118 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ],
+                if (mostPlayed.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(hPad, 26, hPad, 12),
+                    sliver: SliverToBoxAdapter(
+                      child: OasisSectionHeader(
+                        eyebrow: 'On repeat',
+                        title: 'Most played',
+                        trailing: TextButton(
+                          onPressed: () => PlaylistScreen.open(
+                            context,
+                            player.mostPlayedPlaylist,
+                          ),
+                          child: Text(
+                            'See all',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 186,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.symmetric(horizontal: hPad),
+                        itemCount: mostPlayed.take(10).length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 12),
+                        itemBuilder: (context, index) {
+                          final track = mostPlayed[index];
+                          final count = player.store.getPlayCount(track.id);
+                          return GestureDetector(
+                            onTap: () =>
+                                player.play(track, playlist: mostPlayed),
+                            child: SizedBox(
+                              width: 128,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Stack(
+                                    children: [
+                                      OasisArtwork(
+                                        url: track.albumCover,
+                                        size: 128,
+                                        radius: OasisRadii.md,
+                                        fallbackColor: p.accent,
+                                      ),
+                                      if (count > 0)
+                                        Positioned(
+                                          right: 6,
+                                          bottom: 6,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.68),
+                                              borderRadius:
+                                                  BorderRadius.circular(99),
+                                            ),
+                                            child: Text(
+                                              '×$count',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Text(
+                                    track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    track.artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: OasisText.caption
+                                        .copyWith(color: p.textSecondary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ],
                 // Recommendations below personal library
-                if (playlists.isNotEmpty || recent.isNotEmpty)
+                if (playlists.isNotEmpty ||
+                    recent.isNotEmpty ||
+                    mostPlayed.isNotEmpty)
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(hPad, 30, hPad, 12),
                     sliver: const SliverToBoxAdapter(
