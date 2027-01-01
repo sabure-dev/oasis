@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
@@ -20,6 +21,7 @@ import 'package:oasis/screens/theme_selection_screen.dart';
 import 'package:oasis/screens/verification_screen.dart';
 import 'package:oasis/services/audio_player_handler.dart';
 import 'package:oasis/services/local_store.dart';
+import 'package:oasis/services/notification_permission.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
 import 'package:oasis/widgets/album_sheet.dart';
 import 'package:oasis/widgets/artist_sheet.dart';
@@ -38,13 +40,13 @@ Future<void> main() async {
   audioHandler = await AudioService.init(
     builder: () => AudioPlayerHandler(),
     config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.oasis.music.channel.audio',
+      androidNotificationChannelId: 'com.oasis.music.channel.audio.v2',
       androidNotificationChannelName: 'Oasis Music',
       androidNotificationChannelDescription:
           'Background playback controls with skip, pause, and like',
       androidNotificationIcon: 'drawable/ic_notification',
-      androidNotificationOngoing: false,
-      androidStopForegroundOnPause: false,
+      androidNotificationOngoing: true,
+      androidStopForegroundOnPause: true,
       androidShowNotificationBadge: false,
     ),
   );
@@ -52,6 +54,10 @@ Future<void> main() async {
   final themeProvider = ThemeProvider(store: store);
   await themeProvider.initialize();
   final authProvider = AuthProvider();
+
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(requestNotificationPermissionIfNeeded());
+  });
 
   runApp(
     MainApp(

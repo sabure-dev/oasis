@@ -143,7 +143,7 @@ class AudioPlayerHandler extends BaseAudioHandler {
           MediaAction.setRating,
         },
         androidCompactActionIndices: const [0, 1, 2],
-        processingState: _isLoadingSource
+        processingState: (_isLoadingSource && !playing)
             ? AudioProcessingState.loading
             : _mapState(state),
         playing: playing,
@@ -207,6 +207,7 @@ class AudioPlayerHandler extends BaseAudioHandler {
   @override
   Future<void> updateMediaItem(MediaItem mediaItem) async {
     this.mediaItem.add(mediaItem);
+    queue.add([mediaItem]);
   }
 
   Future<String> _resolveRedirectUrl(String url) async {
