@@ -20,7 +20,7 @@ final Dio _updateDio = Dio(
   ),
 );
 
-bool get supportsInAppApkUpdate => Platform.isAndroid;
+bool get supportsInAppApkUpdate => Platform.isAndroid || Platform.isMacOS;
 
 Future<String> getInstalledVersionLabel() async {
   try {
@@ -32,7 +32,7 @@ Future<String> getInstalledVersionLabel() async {
 }
 
 Future<AppUpdateInfo?> checkForAppUpdate() async {
-  if (!Platform.isAndroid) return null;
+  if (!supportsInAppApkUpdate) return null;
   try {
     final current = await getInstalledVersionLabel();
     final resp = await _updateDio.get<dynamic>(_githubReleasesLatestUrl);
@@ -41,24 +41,25 @@ Future<AppUpdateInfo?> checkForAppUpdate() async {
     final tag = (data['tag_name'] ?? '').toString().trim();
     if (tag.isEmpty || !isRemoteVersionNewer(tag, current)) return null;
 
+    final wantedExt = Platform.isMacOS ? '.dmg' : '.apk';
     final assets = data['assets'] as List<dynamic>? ?? const [];
-    String? apkUrl;
+    String? assetUrl;
     int sizeBytes = 0;
     for (final raw in assets) {
       if (raw is! Map) continue;
       final name = (raw['name'] ?? '').toString().toLowerCase();
-      if (name.endsWith('.apk')) {
-        apkUrl = raw['browser_download_url']?.toString();
+      if (name.endsWith(wantedExt)) {
+        assetUrl = raw['browser_download_url']?.toString();
         sizeBytes = (raw['size'] as num?)?.toInt() ?? 0;
         break;
       }
     }
-    if (apkUrl == null || apkUrl.isEmpty) return null;
+    if (assetUrl == null || assetUrl.isEmpty) return null;
 
     return AppUpdateInfo(
       version: tag.replaceFirst(RegExp(r'^v', caseSensitive: false), ''),
       currentVersion: current,
-      apkUrl: apkUrl,
+      apkUrl: assetUrl,
       notes: (data['body'] ?? '').toString().trim(),
       sizeBytes: sizeBytes,
     );
@@ -72,8 +73,11 @@ Future<AppUpdateResult> downloadAndInstallApk(
   AppUpdateInfo info, {
   required void Function(double progress) onProgress,
 }) async {
+  if (Platform.isMacOS) {
+    return _downloadAndInstallMacDmg(info, onProgress: onProgress);
+  }
   if (!Platform.isAndroid) {
-    return const AppUpdateResult(ok: false, error: 'Android only');
+    return const AppUpdateResult(ok: false, error: 'Unsupported platform');
   }
   try {
     // Store APK in internal app cache dir (no MANAGE_EXTERNAL_STORAGE needed).
@@ -133,6 +137,166 @@ Future<AppUpdateResult> downloadAndInstallApk(
     return AppUpdateResult(
       ok: false,
       error: 'Download failed: ${e.toString().replaceFirst('Exception: ', '')}',
+    );
+  }
+}
+
+String _shQuote(String s) => "'${s.replaceAll("'", "'\\''")}'";
+
+String? _currentMacAppBundlePath() {
+  // e.g. /Applications/Oasis.app/Contents/MacOS/oasis -> /Applications/Oasis.app
+  final exe = Platform.resolvedExecutable;
+  final idx = exe.indexOf('.app/Contents/MacOS/');
+  if (idx == -1) return null;
+  return exe.substring(0, idx + 4);
+}
+
+Future<AppUpdateResult> _downloadAndInstallMacDmg(
+  AppUpdateInfo info, {
+  required void Function(double progress) onProgress,
+}) async {
+  String? dmgPath;
+  try {
+    final dir = await getTemporaryDirectory();
+    final safeVer = info.version.replaceAll(RegExp(r'[^a-zA-Z0-9._+-]'), '_');
+    dmgPath = '${dir.path}/oasis_$safeVer.dmg';
+    final file = File(dmgPath);
+    if (await file.exists()) await file.delete();
+
+    await _updateDio.download(
+      info.apkUrl,
+      dmgPath,
+      options: Options(
+        followRedirects: true,
+        maxRedirects: 8,
+        receiveTimeout: const Duration(minutes: 5),
+        headers: const {'Accept': 'application/octet-stream'},
+      ),
+      onReceiveProgress: (received, total) {
+        if (total > 0) {
+          onProgress((received / total).clamp(0.0, 1.0));
+        }
+      },
+    );
+
+    if (!await file.exists() || await file.length() < 1024 * 1024) {
+      return const AppUpdateResult(
+        ok: false,
+        error: 'Downloaded DMG file looks incomplete. Please retry.',
+      );
+    }
+
+    onProgress(1.0);
+    final appPath = _currentMacAppBundlePath();
+    final canAutoReplace = appPath != null &&
+        !appPath.startsWith('/Volumes/') &&
+        Directory(File(appPath).parent.path).existsSync();
+
+    if (!canAutoReplace) {
+      await Process.run('open', [dmgPath]);
+      return const AppUpdateResult(
+        ok: false,
+        error:
+            'Opened installer DMG. Drag Oasis.app into Applications to finish updating.',
+      );
+    }
+
+    // Verify target parent directory is writable before quitting.
+    try {
+      final probe = File('${File(appPath).parent.path}/.oasis_write_probe');
+      await probe.writeAsString('ok');
+      await probe.delete();
+    } catch (_) {
+      await Process.run('open', [dmgPath]);
+      return const AppUpdateResult(
+        ok: false,
+        error:
+            'Opened installer DMG. Drag Oasis.app into Applications to finish updating.',
+      );
+    }
+
+    final mountPoint = '${dir.path}/oasis_update_mount_$safeVer';
+    await Directory(mountPoint).create(recursive: true);
+
+    final attach = await Process.run('hdiutil', [
+      'attach',
+      '-nobrowse',
+      '-readonly',
+      '-mountpoint',
+      mountPoint,
+      dmgPath,
+    ]);
+    if (attach.exitCode != 0) {
+      await Process.run('open', [dmgPath]);
+      return const AppUpdateResult(
+        ok: false,
+        error:
+            'Opened installer DMG. Drag Oasis.app into Applications to finish updating.',
+      );
+    }
+
+    String? sourceApp;
+    for (final entry in Directory(mountPoint).listSync()) {
+      if (entry is Directory && entry.path.toLowerCase().endsWith('.app')) {
+        sourceApp = entry.path;
+        break;
+      }
+    }
+    if (sourceApp == null) {
+      await Process.run('hdiutil', ['detach', mountPoint, '-quiet']);
+      await Process.run('open', [dmgPath]);
+      return const AppUpdateResult(
+        ok: false,
+        error: 'Could not find Oasis.app inside the downloaded DMG.',
+      );
+    }
+
+    // Detached helper waits for this process to exit, swaps the bundle, clears
+    // quarantine (ad-hoc signed DMG), cleans up, and relaunches Oasis.
+    final scriptPath = '${dir.path}/oasis_self_update.sh';
+    final script = '''#!/bin/sh
+PID=$pid
+APP=${_shQuote(appPath)}
+SRC=${_shQuote(sourceApp)}
+MNT=${_shQuote(mountPoint)}
+DMG=${_shQuote(dmgPath)}
+SCRIPT=${_shQuote(scriptPath)}
+
+while kill -0 "\$PID" 2>/dev/null; do
+  sleep 0.2
+done
+
+rm -rf "\$APP"
+ditto "\$SRC" "\$APP"
+xattr -cr "\$APP" 2>/dev/null || true
+hdiutil detach "\$MNT" -quiet 2>/dev/null || true
+rmdir "\$MNT" 2>/dev/null || true
+rm -f "\$DMG" "\$SCRIPT"
+open "\$APP"
+''';
+    await File(scriptPath).writeAsString(script);
+    await Process.run('chmod', ['+x', scriptPath]);
+    await Process.start(
+      '/bin/sh',
+      [scriptPath],
+      mode: ProcessStartMode.detached,
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    exit(0);
+  } catch (e) {
+    debugPrint('macOS auto-update failed: $e');
+    if (dmgPath != null && await File(dmgPath).exists()) {
+      await Process.run('open', [dmgPath]);
+      return const AppUpdateResult(
+        ok: false,
+        error:
+            'Opened installer DMG manually. Drag Oasis.app into Applications to update.',
+      );
+    }
+    return AppUpdateResult(
+      ok: false,
+      error: 'Update failed: ${e.toString().replaceFirst('Exception: ', '')}',
     );
   }
 }
