@@ -548,6 +548,31 @@ class ApiService {
     }
   }
 
+  Future<Map<String, dynamic>> getSyncState() async {
+    try {
+      final response = await _dio.get('/music/sync-state');
+      final data = Map<String, dynamic>.from(response.data as Map);
+      final payload = data['payload'];
+      return payload is Map ? Map<String, dynamic>.from(payload) : {};
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        throw const SessionExpiredException();
+      }
+      throw Exception(_extractError(e, 'Failed to fetch sync state'));
+    }
+  }
+
+  Future<void> putSyncState(Map<String, dynamic> payload) async {
+    try {
+      await _dio.put('/music/sync-state', data: {'payload': payload});
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        throw const SessionExpiredException();
+      }
+      throw Exception(_extractError(e, 'Failed to upload sync state'));
+    }
+  }
+
   // --- User Audio Uploads ---
 
   Future<List<Track>> getUploadedTracks() async {

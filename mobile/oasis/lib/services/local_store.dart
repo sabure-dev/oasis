@@ -328,6 +328,74 @@ class LocalStore {
 
   Future<void> flush() => _persist();
 
+  // --- Cross-Device Sync Export / Merge ---
+
+  /// Exports syncable user metadata (NO local audio bytes or offline file paths).
+  Map<String, dynamic> exportSyncState() {
+    return {
+      'saved_collections':
+          _savedCollections.values.map((c) => c.toJson()).toList(),
+      'recent_searches': _recentSearches,
+      'play_counts': _playCounts,
+      'total_listening_seconds': _totalListeningSeconds,
+      'crossfade_seconds': _crossfadeSeconds,
+      'theme_name': _currentThemeName,
+    };
+  }
+
+  /// Merges remote sync state cleanly into the local store without losing local progress.
+  Future<void> mergeSyncState(Map<String, dynamic> remote) async {
+    final remoteSaved = remote['saved_collections'] as List<dynamic>? ?? const [];
+    for (final raw in remoteSaved) {
+      if (raw is! Map) continue;
+      final col = SavedCollection.fromJson(Map<String, dynamic>.from(raw));
+      if (col.id.isEmpty) continue;
+      final existing = _savedCollections[col.id];
+      if (existing == null || col.savedAt.isAfter(existing.savedAt)) {
+        _savedCollections[col.id] = col;
+      }
+    }
+
+    final remoteSearches = remote['recent_searches'] as List<dynamic>? ?? const [];
+    for (final item in remoteSearches.reversed) {
+      final s = item.toString().trim();
+      if (s.isEmpty) continue;
+      _recentSearches.removeWhere((e) => e.toLowerCase() == s.toLowerCase());
+      _recentSearches.insert(0, s);
+    }
+    if (_recentSearches.length > 8) {
+      _recentSearches.removeRange(8, _recentSearches.length);
+    }
+
+    final remoteCounts = remote['play_counts'] as Map<String, dynamic>?;
+    if (remoteCounts != null) {
+      remoteCounts.forEach((k, v) {
+        final count = (v as num?)?.toInt() ?? 0;
+        final cur = _playCounts[k] ?? 0;
+        if (count > cur) _playCounts[k] = count;
+      });
+    }
+
+    final remoteSec = (remote['total_listening_seconds'] as num?)?.toInt() ?? 0;
+    if (remoteSec > _totalListeningSeconds) {
+      _totalListeningSeconds = remoteSec;
+    }
+
+    if (_crossfadeSeconds == 0 && remote['crossfade_seconds'] is num) {
+      _crossfadeSeconds =
+          (remote['crossfade_seconds'] as num).toInt().clamp(0, 8);
+    }
+
+    final remoteTheme = remote['theme_name']?.toString();
+    if ((_currentThemeName == null || _currentThemeName!.isEmpty) &&
+        remoteTheme != null &&
+        remoteTheme.isNotEmpty) {
+      _currentThemeName = remoteTheme;
+    }
+
+    await _persist();
+  }
+
   // --- Themes ---
 
   List<GradientTheme> getCustomThemes() => List.unmodifiable(_customThemes);

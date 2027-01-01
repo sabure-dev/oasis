@@ -1,13 +1,43 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 class AudioPlayerHandler extends BaseAudioHandler {
   final _player = AudioPlayer();
+  final _redirectDio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 8),
+      receiveTimeout: const Duration(seconds: 8),
+      followRedirects: false,
+      validateStatus: (s) => s != null && s < 500,
+    ),
+  );
 
   void Function()? onNextCallback;
   void Function()? onPreviousCallback;
 
   AudioPlayerHandler() {
+    if (!kIsWeb) {
+      unawaited(
+        _player.setAudioContext(
+          AudioContext(
+            android: const AudioContextAndroid(
+              isSpeakerphoneOn: false,
+              stayAwake: true,
+              contentType: AndroidContentType.music,
+              usageType: AndroidUsageType.media,
+              audioFocus: AndroidAudioFocus.gain,
+            ),
+            iOS: AudioContextIOS(
+              category: AVAudioSessionCategory.playback,
+            ),
+          ),
+        ),
+      );
+    }
     _player.onPlayerStateChanged.listen((_) {
       _broadcastState();
     });
@@ -102,8 +132,64 @@ class AudioPlayerHandler extends BaseAudioHandler {
     this.mediaItem.add(mediaItem);
   }
 
+  Future<String> _resolveRedirectUrl(String url) async {
+    if (kIsWeb || !url.startsWith('http')) return url;
+    var current = url;
+    for (var i = 0; i < 4; i++) {
+      try {
+        final resp = await _redirectDio.head<dynamic>(current);
+        final loc = resp.headers.value('location');
+        if (resp.statusCode != null &&
+            resp.statusCode! >= 300 &&
+            resp.statusCode! < 400 &&
+            loc != null &&
+            loc.isNotEmpty) {
+          current = Uri.parse(current).resolve(loc).toString();
+          continue;
+        }
+        break;
+      } catch (_) {
+        break;
+      }
+    }
+    return current;
+  }
+
+  String? _guessMimeType(String url) {
+    final lower = url.toLowerCase().split('?').first;
+    if (lower.endsWith('.flac')) return 'audio/flac';
+    if (lower.endsWith('.wav')) return 'audio/wav';
+    if (lower.endsWith('.m4a') || lower.endsWith('.aac')) return 'audio/mp4';
+    if (lower.endsWith('.ogg') || lower.endsWith('.opus')) return 'audio/ogg';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    return null;
+  }
+
   Future<void> setSourceUrl(String url) async {
-    await _player.setSourceUrl(url);
+    final target = await _resolveRedirectUrl(url);
+    final mime = _guessMimeType(target);
+    if (!kIsWeb) {
+      await _player.stop();
+      await _player.setReleaseMode(ReleaseMode.stop);
+      await _player.setPlayerMode(PlayerMode.mediaPlayer);
+    }
+    await _player.setSource(UrlSource(target, mimeType: mime));
+  }
+
+  /// Resolves redirects and starts playback directly on Android to avoid
+  /// the 30s `setSourceUrl` prepare timeout bug on chunked/302 streams.
+  Future<void> playUrl(String url) async {
+    final target = await _resolveRedirectUrl(url);
+    final mime = _guessMimeType(target);
+    if (kIsWeb) {
+      await _player.setSource(UrlSource(target, mimeType: mime));
+      await _player.resume();
+      return;
+    }
+    await _player.stop();
+    await _player.setReleaseMode(ReleaseMode.stop);
+    await _player.setPlayerMode(PlayerMode.mediaPlayer);
+    await _player.play(UrlSource(target, mimeType: mime));
   }
 
   Future<void> setSourceDeviceFile(String path) async {

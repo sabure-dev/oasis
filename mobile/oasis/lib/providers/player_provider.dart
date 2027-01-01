@@ -58,6 +58,19 @@ class PlayerProvider with ChangeNotifier {
   DateTime _lastMediaSessionSync = DateTime.fromMillisecondsSinceEpoch(0);
   int _lastListeningTickSec = -1;
   int _unsavedListeningSec = 0;
+  Timer? _syncStateDebounce;
+
+  void _scheduleMetadataSync() {
+    if (!_isAuthenticated) return;
+    _syncStateDebounce?.cancel();
+    _syncStateDebounce = Timer(const Duration(milliseconds: 1200), () async {
+      try {
+        await _apiService.putSyncState(store.exportSyncState());
+      } catch (e) {
+        debugPrint('Metadata sync push skipped (offline?): $e');
+      }
+    });
+  }
 
   final StreamController<List<String>> _favoritesController =
       StreamController<List<String>>.broadcast();
@@ -98,16 +111,19 @@ class PlayerProvider with ChangeNotifier {
   Future<void> addRecentSearch(String query) async {
     await store.addRecentSearch(query);
     notifyListeners();
+    _scheduleMetadataSync();
   }
 
   Future<void> removeRecentSearch(String query) async {
     await store.removeRecentSearch(query);
     notifyListeners();
+    _scheduleMetadataSync();
   }
 
   Future<void> clearRecentSearches() async {
     await store.clearRecentSearches();
     notifyListeners();
+    _scheduleMetadataSync();
   }
   Duration? get sleepRemaining => _sleepRemaining;
   bool get sleepAtTrackEnd => _sleepAtTrackEnd;
@@ -152,6 +168,7 @@ class PlayerProvider with ChangeNotifier {
     if (store.isSavedCollection(key)) {
       await store.removeSavedCollection(key);
       notifyListeners();
+      _scheduleMetadataSync();
       return false;
     }
     await store.putSavedCollection(
@@ -164,6 +181,7 @@ class PlayerProvider with ChangeNotifier {
       ),
     );
     notifyListeners();
+    _scheduleMetadataSync();
     return true;
   }
 
@@ -184,6 +202,7 @@ class PlayerProvider with ChangeNotifier {
     if (store.isSavedCollection(key)) {
       await store.removeSavedCollection(key);
       notifyListeners();
+      _scheduleMetadataSync();
       return false;
     }
     await store.putSavedCollection(
@@ -198,12 +217,14 @@ class PlayerProvider with ChangeNotifier {
       ),
     );
     notifyListeners();
+    _scheduleMetadataSync();
     return true;
   }
 
   Future<void> removeSavedCollection(String id) async {
     await store.removeSavedCollection(id);
     notifyListeners();
+    _scheduleMetadataSync();
   }
 
   Future<void> setPlaybackRate(double rate) async {
@@ -712,6 +733,7 @@ class PlayerProvider with ChangeNotifier {
         await _rampVolume(handler, _volume, 0.0, fadeOut);
       }
 
+      var alreadyStarted = false;
       if (playableTrack.id.startsWith('local_upload:')) {
         final localUrl = await resolveLocalAudioUrl(
           playableTrack.id,
@@ -737,10 +759,13 @@ class PlayerProvider with ChangeNotifier {
         if (url.isEmpty) {
           throw Exception('No stream URL returned for this track');
         }
-        await handler.setSourceUrl(url);
+        await handler.playUrl(url);
+        alreadyStarted = true;
       }
 
-      await _audioHandler.play();
+      if (!alreadyStarted) {
+        await _audioHandler.play();
+      }
       if (useFade) {
         final fadeIn = Duration(milliseconds: (cf * 550).clamp(200, 2600));
         unawaited(_rampVolume(handler, 0.0, _volume, fadeIn));
@@ -967,6 +992,17 @@ class PlayerProvider with ChangeNotifier {
       }
 
       await store.flush();
+
+      // D. Sync saved albums, saved artists, searches, stats, crossfade & theme
+      try {
+        final remoteState = await _apiService.getSyncState();
+        if (remoteState.isNotEmpty) {
+          await store.mergeSyncState(remoteState);
+        }
+        await _apiService.putSyncState(store.exportSyncState());
+      } catch (e) {
+        debugPrint('Sync state error: $e');
+      }
     } on SessionExpiredException {
       debugPrint('Sync stopped: session expired');
     } catch (e) {
@@ -1267,6 +1303,7 @@ class PlayerProvider with ChangeNotifier {
   Future<void> setCrossfadeSeconds(int seconds) async {
     await store.setCrossfadeSeconds(seconds);
     notifyListeners();
+    _scheduleMetadataSync();
   }
 
   int get totalPlays => store.totalPlays;
@@ -1611,6 +1648,7 @@ class PlayerProvider with ChangeNotifier {
   @override
   void dispose() {
     _sleepTimer?.cancel();
+    _syncStateDebounce?.cancel();
     _connectivitySub?.cancel();
     _stateSub?.cancel();
     _durationSub?.cancel();

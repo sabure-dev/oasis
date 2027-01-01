@@ -11,9 +11,14 @@ from urllib.parse import quote
 import aiohttp
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Path, Response, UploadFile, status
 from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
+from core.dependencies import get_current_user_id
+from database import get_db
 from music.dependencies import get_music_service
+from music.models import UserSyncState
 from music.schemas import TrackBase, PlaylistResponse, PlaylistCreate
 from music.service import MusicService
 
@@ -273,6 +278,60 @@ async def stream_track(
         service: Annotated[MusicService, Depends(get_music_service)] = None,
 ):
     return await service.stream_track(track_id=track_id)
+
+
+@router.get("/sync-state")
+async def get_sync_state(
+        user_id: Annotated[int, Depends(get_current_user_id)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+):
+    row = await db.scalar(
+        select(UserSyncState).where(UserSyncState.user_id == user_id)
+    )
+    if row is None or not row.payload:
+        return {"payload": {}, "updated_at": None}
+    try:
+        parsed = json.loads(row.payload)
+    except Exception:
+        parsed = {}
+    return {
+        "payload": parsed if isinstance(parsed, dict) else {},
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@router.put("/sync-state")
+async def put_sync_state(
+        body: dict,
+        user_id: Annotated[int, Depends(get_current_user_id)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+):
+    raw_payload = body.get("payload", body)
+    if not isinstance(raw_payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="payload must be a JSON object",
+        )
+    serialized = json.dumps(raw_payload)
+    if len(serialized) > 2 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Sync payload exceeds 2 MB limit",
+        )
+    row = await db.scalar(
+        select(UserSyncState).where(UserSyncState.user_id == user_id)
+    )
+    if row is None:
+        row = UserSyncState(user_id=user_id, payload=serialized)
+        db.add(row)
+    else:
+        row.payload = serialized
+    await db.commit()
+    await db.refresh(row)
+    return {
+        "payload": raw_payload,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
 
 
 @router.get("/playlists", response_model=list[PlaylistResponse])

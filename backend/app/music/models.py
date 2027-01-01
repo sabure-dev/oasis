@@ -1,4 +1,6 @@
-from sqlalchemy import Integer, String, ForeignKey, UniqueConstraint
+from datetime import datetime
+
+from sqlalchemy import DateTime, Integer, String, Text, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 
 from database import Base
@@ -37,3 +39,18 @@ class Playlist(Base):
     cover_image: Mapped[str] = mapped_column(String, nullable=True)
 
     tracks = relationship("Track", secondary="playlist_tracks", back_populates="playlists", lazy="selectin")
+
+
+class UserSyncState(Base):
+    __tablename__ = "user_sync_states"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    payload: Mapped[str] = mapped_column(Text, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
