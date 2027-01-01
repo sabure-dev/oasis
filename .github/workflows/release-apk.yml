@@ -26,12 +26,27 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: "gradle"
+          cache-dependency-path: |
+            mobile/oasis/android/**/*.gradle*
+            mobile/oasis/android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+          cache-key: "flutter-:os:-:channel:-:version:-:arch:-:hash:"
+
+      - name: Cache pub packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            mobile/oasis/.dart_tool
+          key: pub-${{ runner.os }}-${{ hashFiles('mobile/oasis/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
 
       - name: Install dependencies
         working-directory: mobile/oasis
@@ -41,10 +56,12 @@ jobs:
         working-directory: mobile/oasis
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL }}
-          GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
+          GRADLE_OPTS: -Dorg.gradle.vfs.watch=false -Xmx4g -Dorg.gradle.parallel=true -Dorg.gradle.caching=true
         run: |
           API_URL="${BACKEND_URL:-https://oasis-api-x1bv.onrender.com/api/v1}"
-          flutter build apk --release --dart-define=BACKEND_URL="$API_URL"
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --dart-define=BACKEND_URL="$API_URL"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
