@@ -194,6 +194,21 @@ class LocalStore {
     await _persist();
   }
 
+  Future<int> removePlayCount(String trackId) async {
+    final prev = _playCounts.remove(trackId) ?? 0;
+    if (prev > 0) await _persist();
+    return prev;
+  }
+
+  Future<void> setPlayCount(String trackId, int count) async {
+    if (count <= 0) {
+      _playCounts.remove(trackId);
+    } else {
+      _playCounts[trackId] = count;
+    }
+    await _persist();
+  }
+
   Future<void> addListeningSeconds(int seconds) async {
     if (seconds <= 0) return;
     _totalListeningSeconds += seconds;

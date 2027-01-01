@@ -594,12 +594,34 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                                     ),
                                     color: Colors.transparent,
                                     child: AnimatedRemovableItem(
-                                      onRemove: () {
+                                      onRemove: () async {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
+                                        if (isSmart) {
+                                          final prevCount = await player
+                                              .removeFromMostPlayed(track);
+                                          messenger
+                                            ..clearSnackBars()
+                                            ..showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  'Removed "${track.title}" from Most Played',
+                                                ),
+                                                action: SnackBarAction(
+                                                  label: 'Undo',
+                                                  onPressed: () =>
+                                                      player.restorePlayCount(
+                                                    track,
+                                                    prevCount,
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          return;
+                                        }
                                         final origIndex = allTracks.indexWhere(
                                           (t) => t.id == track.id,
                                         );
-                                        final messenger =
-                                            ScaffoldMessenger.of(context);
                                         player.removeTrackFromPlaylist(
                                           track,
                                           widget.playlist,

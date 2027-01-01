@@ -1062,6 +1062,20 @@ class PlayerProvider with ChangeNotifier {
     }
   }
 
+  Future<int> removeFromMostPlayed(Track track) async {
+    final prev = await store.removePlayCount(track.id);
+    notifyListeners();
+    _scheduleMetadataSync();
+    return prev;
+  }
+
+  Future<void> restorePlayCount(Track track, int count) async {
+    await store.putTrack(track, save: false);
+    await store.setPlayCount(track.id, count);
+    notifyListeners();
+    _scheduleMetadataSync();
+  }
+
   Future<void> removeTrackFromPlaylist(Track track, Playlist playlist) async {
     final p = store.getPlaylist(playlist.id);
     if (p != null) {
