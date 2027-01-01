@@ -6,11 +6,13 @@ import 'package:oasis/providers/theme_provider.dart';
 import 'package:oasis/screens/downloads_screen.dart';
 import 'package:oasis/screens/theme_selection_screen.dart';
 import 'package:oasis/services/api_service.dart';
+import 'package:oasis/services/app_updater.dart';
 import 'package:oasis/services/audio_cache.dart';
 import 'package:oasis/services/playlist_io.dart';
 import 'package:oasis/services/storage_backend.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
 import 'package:oasis/widgets/glass_card.dart';
+import 'package:oasis/widgets/update_dialog.dart';
 import 'package:provider/provider.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -24,12 +26,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _cacheSize = 'Calculating...';
   String _songsCount = '';
   int _webCachedCount = 0;
+  String _versionLabel = '1.0.0+1';
 
   @override
   void initState() {
     super.initState();
     _calculateDownloadsSize();
     _refreshWebCacheCount();
+    _loadVersion();
+  }
+
+  Future<void> _loadVersion() async {
+    final label = await getInstalledVersionLabel();
+    if (mounted) setState(() => _versionLabel = label);
   }
 
   Future<void> _refreshWebCacheCount() async {
@@ -514,11 +523,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                   ),
+                  if (supportsInAppApkUpdate) ...[
+                    Divider(color: p.border, height: 1),
+                    _SettingsRow(
+                      icon: Icons.system_update_rounded,
+                      title: 'Check for updates',
+                      subtitle: 'Installed: v$_versionLabel',
+                      onTap: () => OasisUpdateDialog.checkAndPrompt(
+                        context,
+                        silent: false,
+                      ),
+                    ),
+                  ],
                   Divider(color: p.border, height: 1),
                   _SettingsRow(
                     icon: Icons.info_outline_rounded,
                     title: 'About Oasis',
-                    subtitle: 'v1.0.0 · Powered by Internet Archive',
+                    subtitle: 'v$_versionLabel · Powered by Internet Archive',
                     onTap: () => _showAboutDialog(context),
                   ),
                 ],

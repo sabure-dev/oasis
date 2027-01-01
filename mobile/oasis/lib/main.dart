@@ -24,6 +24,7 @@ import 'package:oasis/theme/oasis_tokens.dart';
 import 'package:oasis/widgets/album_sheet.dart';
 import 'package:oasis/widgets/artist_sheet.dart';
 import 'package:oasis/widgets/track_tile.dart';
+import 'package:oasis/widgets/update_dialog.dart';
 import 'package:provider/provider.dart';
 
 late AudioHandler audioHandler;
@@ -221,6 +222,7 @@ class _AppShellState extends State<AppShell> {
       final player = context.read<PlayerProvider>();
       player.setAuthenticated(true);
       player.loadUploadedTracks();
+      OasisUpdateDialog.checkAndPrompt(context, silent: true);
     });
   }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oasis/screens/player_screen.dart';
+import 'package:oasis/services/app_updater_types.dart';
 import 'package:oasis/services/lyrics_service.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
 
@@ -634,6 +635,15 @@ void main() {
         lines[2].timestamp,
         const Duration(minutes: 1, seconds: 2, milliseconds: 300),
       );
+    });
+  });
+
+  group('AppUpdater version comparison', () {
+    test('compares semver and build numbers accurately', () {
+      expect(isRemoteVersionNewer('v1.0.1', '1.0.0+1'), isTrue);
+      expect(isRemoteVersionNewer('v1.0.0+2', '1.0.0+1'), isTrue);
+      expect(isRemoteVersionNewer('v1.0.0+1', '1.0.0+1'), isFalse);
+      expect(isRemoteVersionNewer('v0.9.9', '1.0.0'), isFalse);
     });
   });
 }

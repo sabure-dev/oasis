@@ -1,0 +1,102 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'app_updater_types.dart';
+
+const String _githubReleasesLatestUrl =
+    'https://api.github.com/repos/sabure-dev/oasis/releases/latest';
+
+final Dio _updateDio = Dio(
+  BaseOptions(
+    connectTimeout: const Duration(seconds: 8),
+    receiveTimeout: const Duration(minutes: 4),
+    headers: const {'Accept': 'application/vnd.github+json'},
+  ),
+);
+
+bool get supportsInAppApkUpdate => Platform.isAndroid;
+
+Future<String> getInstalledVersionLabel() async {
+  try {
+    final info = await PackageInfo.fromPlatform();
+    return '${info.version}+${info.buildNumber}';
+  } catch (_) {
+    return '1.0.0+1';
+  }
+}
+
+Future<AppUpdateInfo?> checkForAppUpdate() async {
+  if (!Platform.isAndroid) return null;
+  try {
+    final current = await getInstalledVersionLabel();
+    final resp = await _updateDio.get<dynamic>(_githubReleasesLatestUrl);
+    if (resp.data is! Map) return null;
+    final data = Map<String, dynamic>.from(resp.data as Map);
+    final tag = (data['tag_name'] ?? '').toString().trim();
+    if (tag.isEmpty || !isRemoteVersionNewer(tag, current)) return null;
+
+    final assets = data['assets'] as List<dynamic>? ?? const [];
+    String? apkUrl;
+    int sizeBytes = 0;
+    for (final raw in assets) {
+      if (raw is! Map) continue;
+      final name = (raw['name'] ?? '').toString().toLowerCase();
+      if (name.endsWith('.apk')) {
+        apkUrl = raw['browser_download_url']?.toString();
+        sizeBytes = (raw['size'] as num?)?.toInt() ?? 0;
+        break;
+      }
+    }
+    if (apkUrl == null || apkUrl.isEmpty) return null;
+
+    return AppUpdateInfo(
+      version: tag.replaceFirst(RegExp(r'^v', caseSensitive: false), ''),
+      currentVersion: current,
+      apkUrl: apkUrl,
+      notes: (data['body'] ?? '').toString().trim(),
+      sizeBytes: sizeBytes,
+    );
+  } catch (e) {
+    debugPrint('Update check skipped: $e');
+    return null;
+  }
+}
+
+Future<bool> downloadAndInstallApk(
+  AppUpdateInfo info, {
+  required void Function(double progress) onProgress,
+}) async {
+  if (!Platform.isAndroid) return false;
+  try {
+    final dir = await getTemporaryDirectory();
+    final safeVer = info.version.replaceAll(RegExp(r'[^a-zA-Z0-9._+-]'), '_');
+    final filePath = '${dir.path}/oasis_$safeVer.apk';
+    final file = File(filePath);
+    if (await file.exists()) await file.delete();
+
+    await _updateDio.download(
+      info.apkUrl,
+      filePath,
+      onReceiveProgress: (received, total) {
+        if (total > 0) {
+          onProgress((received / total).clamp(0.0, 1.0));
+        }
+      },
+    );
+
+    onProgress(1.0);
+    final result = await OpenFilex.open(
+      filePath,
+      type: 'application/vnd.android.package-archive',
+    );
+    return result.type == ResultType.done;
+  } catch (e) {
+    debugPrint('APK download/install failed: $e');
+    return false;
+  }
+}
