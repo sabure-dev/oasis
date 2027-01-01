@@ -40,7 +40,12 @@ Future<void> main() async {
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.oasis.music.channel.audio',
       androidNotificationChannelName: 'Oasis Music',
-      androidNotificationOngoing: true,
+      androidNotificationChannelDescription:
+          'Background playback controls with skip, pause, and like',
+      androidNotificationIcon: 'drawable/ic_notification',
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: false,
+      androidShowNotificationBadge: false,
     ),
   );
 

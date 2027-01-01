@@ -546,6 +546,12 @@ class PlayerProvider with ChangeNotifier {
     final handler = _audioHandler as AudioPlayerHandler;
     handler.onNextCallback = () => _handleTrackEnded();
     handler.onPreviousCallback = playPrevious;
+    handler.onToggleFavoriteCallback = () {
+      final track = _currentTrack;
+      if (track != null) {
+        toggleFavorite(track);
+      }
+    };
 
     registerMediaSessionHandlers(
       onPlay: () => resume(),
@@ -696,6 +702,8 @@ class PlayerProvider with ChangeNotifier {
         }
       }
 
+      final isFavNow = isFavorite(playableTrack);
+      handler.setFavoriteState(isFavNow);
       await handler.updateMediaItem(
         MediaItem(
           id: playableTrack.id,
@@ -708,6 +716,7 @@ class PlayerProvider with ChangeNotifier {
           duration: playableTrack.duration > 0
               ? Duration(seconds: playableTrack.duration)
               : null,
+          rating: Rating.newHeartRating(isFavNow),
         ),
       );
 
@@ -1100,6 +1109,9 @@ class PlayerProvider with ChangeNotifier {
       await removeTrackFromPlaylist(track, fav);
     } else {
       await addTrackToPlaylist(track, fav);
+    }
+    if (_currentTrack?.id == track.id) {
+      (_audioHandler as AudioPlayerHandler).setFavoriteState(isFavorite(track));
     }
   }
 

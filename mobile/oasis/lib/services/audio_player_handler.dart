@@ -18,6 +18,21 @@ class AudioPlayerHandler extends BaseAudioHandler {
 
   void Function()? onNextCallback;
   void Function()? onPreviousCallback;
+  void Function()? onToggleFavoriteCallback;
+  bool _isFavorite = false;
+  double _playbackRate = 1.0;
+
+  void setFavoriteState(bool isFav) {
+    if (_isFavorite == isFav) return;
+    _isFavorite = isFav;
+    final oldItem = mediaItem.value;
+    if (oldItem != null) {
+      mediaItem.add(
+        oldItem.copyWith(rating: Rating.newHeartRating(isFav)),
+      );
+    }
+    _broadcastState();
+  }
 
   AudioPlayerHandler() {
     if (!kIsWeb) {
@@ -81,6 +96,12 @@ class AudioPlayerHandler extends BaseAudioHandler {
     final currentPos =
         position ?? await _player.getCurrentPosition() ?? Duration.zero;
     final playing = _player.state == PlayerState.playing;
+    final likeControl = MediaControl.custom(
+      androidIcon:
+          _isFavorite ? 'drawable/ic_heart_filled' : 'drawable/ic_heart_outline',
+      label: _isFavorite ? 'Unlike' : 'Like',
+      name: 'toggle_favorite',
+    );
 
     playbackState.add(
       playbackState.value.copyWith(
@@ -88,21 +109,56 @@ class AudioPlayerHandler extends BaseAudioHandler {
           MediaControl.skipToPrevious,
           playing ? MediaControl.pause : MediaControl.play,
           MediaControl.skipToNext,
+          likeControl,
         ],
         systemActions: const {
           MediaAction.seek,
           MediaAction.seekForward,
           MediaAction.seekBackward,
+          MediaAction.skipToNext,
+          MediaAction.skipToPrevious,
+          MediaAction.play,
+          MediaAction.pause,
+          MediaAction.playPause,
+          MediaAction.stop,
+          MediaAction.setRating,
         },
         androidCompactActionIndices: const [0, 1, 2],
         processingState: _mapState(_player.state),
         playing: playing,
         updatePosition: currentPos,
         bufferedPosition: Duration.zero,
-        speed: 1.0,
+        speed: playing ? _playbackRate : 0.0,
         queueIndex: 0,
       ),
     );
+  }
+
+  @override
+  Future<dynamic> customAction(String name, [Map<String, dynamic>? extras]) async {
+    if (name == 'toggle_favorite') {
+      onToggleFavoriteCallback?.call();
+      return null;
+    }
+    return super.customAction(name, extras);
+  }
+
+  @override
+  Future<void> setRating(Rating rating, [Map<String, dynamic>? extras]) async {
+    onToggleFavoriteCallback?.call();
+  }
+
+  @override
+  Future<void> fastForward() async {
+    final pos = await _player.getCurrentPosition() ?? Duration.zero;
+    await seek(pos + const Duration(seconds: 10));
+  }
+
+  @override
+  Future<void> rewind() async {
+    final pos = await _player.getCurrentPosition() ?? Duration.zero;
+    final next = pos - const Duration(seconds: 10);
+    await seek(next.isNegative ? Duration.zero : next);
   }
 
   @override
@@ -201,7 +257,9 @@ class AudioPlayerHandler extends BaseAudioHandler {
   }
 
   Future<void> setPlaybackRate(double rate) async {
-    await _player.setPlaybackRate(rate.clamp(0.5, 2.0));
+    _playbackRate = rate.clamp(0.5, 2.0);
+    await _player.setPlaybackRate(_playbackRate);
+    await _broadcastState();
   }
 
   Future<Duration> getCurrentPosition() async {
