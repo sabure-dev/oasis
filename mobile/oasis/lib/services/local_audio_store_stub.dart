@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 
 Future<Directory> _uploadsDir() async {
-  final docs = await getApplicationDocumentsDirectory();
-  final dir = Directory('${docs.path}/oasis_uploads');
+  final base = Platform.isMacOS
+      ? await getApplicationSupportDirectory()
+      : await getApplicationDocumentsDirectory();
+  final dir = Directory('${base.path}/oasis_uploads');
   if (!await dir.exists()) {
     await dir.create(recursive: true);
   }
