@@ -663,10 +663,10 @@ class _DesktopSidebarState extends State<_DesktopSidebar> {
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Row(
               children: [
-                OasisLogoMark(size: 32, accent: p.accent),
-                const SizedBox(width: 10),
+                OasisLogoMark(size: 30, accent: p.accent),
+                const SizedBox(width: 12),
                 Text(
-                  'Oasis',
+                  'oasis',
                   style: OasisText.brand.copyWith(color: p.textPrimary),
                 ),
               ],

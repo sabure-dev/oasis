@@ -182,9 +182,9 @@ abstract final class OasisRadii {
 
 abstract final class OasisText {
   static const TextStyle brand = TextStyle(
-    fontSize: 20,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -0.5,
+    fontSize: 19,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 1.1,
   );
 
   static const TextStyle eyebrow = TextStyle(
@@ -299,27 +299,61 @@ class OasisLogoMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SizedBox(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.34),
-        color: accent,
-        boxShadow: [
-          BoxShadow(
-            color: accent.withValues(alpha: 0.32),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Icon(
-        Icons.graphic_eq_rounded,
-        color: Colors.white,
-        size: size * 0.56,
+      child: CustomPaint(
+        painter: _OasisLogoPainter(accent: accent),
       ),
     );
   }
+}
+
+class _OasisLogoPainter extends CustomPainter {
+  final Color accent;
+
+  const _OasisLogoPainter({required this.accent});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.shortestSide;
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(s * 0.28));
+
+    // Clean flat matte badge — minimal, understated geometric mark
+    final bgPaint = Paint()..color = accent.withValues(alpha: 0.14);
+    final borderPaint = Paint()
+      ..color = accent.withValues(alpha: 0.50)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (s * 0.045).clamp(1.0, 2.0);
+    canvas.drawRRect(rrect, bgPaint);
+    canvas.drawRRect(rrect.deflate(borderPaint.strokeWidth / 2), borderPaint);
+
+    // Concentric acoustic ripple / vinyl ring with solid core dot
+    final center = Offset(size.width / 2, size.height / 2);
+    final ringPaint = Paint()
+      ..color = accent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (s * 0.075).clamp(1.6, 3.0)
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: s * 0.28),
+      -0.6,
+      5.0,
+      false,
+      ringPaint,
+    );
+    canvas.drawCircle(
+      center,
+      s * 0.105,
+      Paint()..color = accent,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _OasisLogoPainter oldDelegate) =>
+      oldDelegate.accent != accent;
 }
 
 class OasisSectionHeader extends StatelessWidget {

@@ -1,11 +1,11 @@
 {
-    "name": "oasis",
-    "short_name": "oasis",
+    "name": "Oasis",
+    "short_name": "Oasis",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#hexcode",
-    "theme_color": "#hexcode",
-    "description": "A new Flutter project.",
+    "background_color": "#0d0d10",
+    "theme_color": "#0d0d10",
+    "description": "Minimalist music player powered by Internet Archive.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

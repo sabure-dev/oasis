@@ -5,6 +5,7 @@ on:
     branches: ["main"]
     paths:
       - "mobile/oasis/**"
+      - "landing/**"
       - ".github/workflows/deploy-web.yml"
   workflow_dispatch:
 
@@ -55,12 +56,21 @@ jobs:
             echo "::error::Set GitHub repository variable BACKEND_URL (e.g. https://oasis-api.onrender.com/api/v1) in Settings -> Secrets and variables -> Actions -> Variables"
             exit 1
           fi
-          flutter build web --release --no-wasm-dry-run --base-href /oasis/ --dart-define=BACKEND_URL="$BACKEND_URL"
+          flutter build web --release --no-wasm-dry-run --base-href /oasis/app/ --dart-define=BACKEND_URL="$BACKEND_URL"
+
+      - name: Assemble GitHub Pages bundle (landing + web app)
+        working-directory: .
+        run: |
+          rm -rf pages_dist
+          mkdir -p pages_dist/app
+          cp landing/index.html pages_dist/index.html
+          cp -r mobile/oasis/build/web/* pages_dist/app/
+          touch pages_dist/.nojekyll
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: mobile/oasis/build/web
+          path: pages_dist
 
   deploy:
     environment:
