@@ -665,21 +665,46 @@
       return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
     }
 
-    fetch('https://api.github.com/repos/sabure-dev/oasis/releases/latest', {
+    fetch('https://api.github.com/repos/sabure-dev/oasis/releases?per_page=10', {
       headers: { Accept: 'application/vnd.github+json' }
     })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (data) {
-        if (!data || !data.tag_name) return;
-        var tag = data.tag_name;
-        var badge = document.getElementById('version-badge');
-        if (badge) badge.textContent = 'Latest release ' + tag + ' · Free & open source';
+      .then(function (releases) {
+        if (!Array.isArray(releases) || releases.length === 0) return;
 
-        var assets = Array.isArray(data.assets) ? data.assets : [];
-        var apk = assets.find(function (a) { return /\.apk$/i.test(a.name || ''); });
-        var dmg = assets.find(function (a) { return /\.dmg$/i.test(a.name || ''); });
+        var apkRelease = null;
+        var apk = null;
+        var dmgRelease = null;
+        var dmg = null;
 
-        if (apk && apk.browser_download_url) {
+        for (var i = 0; i < releases.length; i++) {
+          var rel = releases[i];
+          if (!rel || rel.draft || !Array.isArray(rel.assets)) continue;
+          if (!apk) {
+            var foundApk = rel.assets.find(function (a) { return /\.apk$/i.test(a.name || ''); });
+            if (foundApk && foundApk.browser_download_url) {
+              apk = foundApk;
+              apkRelease = rel;
+            }
+          }
+          if (!dmg) {
+            var foundDmg = rel.assets.find(function (a) { return /\.dmg$/i.test(a.name || ''); });
+            if (foundDmg && foundDmg.browser_download_url) {
+              dmg = foundDmg;
+              dmgRelease = rel;
+            }
+          }
+          if (apk && dmg) break;
+        }
+
+        var latestTag = (apkRelease && apkRelease.tag_name) || (releases[0] && releases[0].tag_name);
+        if (latestTag) {
+          var badge = document.getElementById('version-badge');
+          if (badge) badge.textContent = 'Latest release ' + latestTag + ' · Free & open source';
+        }
+
+        if (apk && apkRelease) {
+          var tag = apkRelease.tag_name;
           var size = formatMB(apk.size);
           var heroBtn = document.getElementById('hero-apk-btn');
           var cardBtn = document.getElementById('card-apk-btn');
@@ -690,13 +715,14 @@
           document.getElementById('card-apk-meta').textContent = 'Android 8+ · arm64-v8a · In-app updates';
         }
 
-        if (dmg && dmg.browser_download_url) {
+        if (dmg && dmgRelease) {
+          var dmgTag = dmgRelease.tag_name;
           var dmgSize = formatMB(dmg.size);
           var macBtn = document.getElementById('card-mac-btn');
           macBtn.href = dmg.browser_download_url;
           macBtn.target = '_blank';
           macBtn.rel = 'noopener';
-          document.getElementById('card-mac-label').textContent = 'Download .dmg' + (dmgSize ? ' · ' + dmgSize : '');
+          document.getElementById('card-mac-label').textContent = 'Download ' + dmgTag + ' .dmg' + (dmgSize ? ' · ' + dmgSize : '');
           document.getElementById('card-mac-meta').textContent = 'Apple Silicon / macOS · Right-click → Open on first launch';
         }
       })
