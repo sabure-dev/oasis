@@ -1,0 +1,89 @@
+name: Release macOS DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach Oasis-macOS.dmg to (leave empty for latest tag)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="$(git describe --tags --abbrev=0)"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Target release tag: $TAG"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          cache-key: "flutter-:os:-:channel:-:version:-:arch:-:hash:"
+
+      - name: Cache pub packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            mobile/oasis/.dart_tool
+          key: pub-${{ runner.os }}-${{ hashFiles('mobile/oasis/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
+
+      - name: Enable macOS & install dependencies
+        working-directory: mobile/oasis
+        run: |
+          flutter config --enable-macos-desktop
+          flutter pub get
+
+      - name: Build release macOS app (no Apple ID / ad-hoc signed)
+        working-directory: mobile/oasis
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+        run: |
+          API_URL="${BACKEND_URL:-https://oasis-api-x1bv.onrender.com/api/v1}"
+          flutter build macos --release --dart-define=BACKEND_URL="$API_URL"
+
+      - name: Package Oasis-macOS.dmg
+        working-directory: mobile/oasis
+        run: |
+          APP_PATH="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::Built .app bundle not found"
+            exit 1
+          fi
+          echo "Found app bundle: $APP_PATH"
+          codesign --force --deep --sign - "$APP_PATH"
+          rm -rf build/dmg_staging build/Oasis-macOS.dmg
+          mkdir -p build/dmg_staging
+          cp -R "$APP_PATH" build/dmg_staging/Oasis.app
+          ln -s /Applications build/dmg_staging/Applications
+          hdiutil create -volname "Oasis" \
+            -srcfolder build/dmg_staging \
+            -ov -format UDZO \
+            build/Oasis-macOS.dmg
+          ls -lh build/Oasis-macOS.dmg
+
+      - name: Upload DMG to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: mobile/oasis/build/Oasis-macOS.dmg
