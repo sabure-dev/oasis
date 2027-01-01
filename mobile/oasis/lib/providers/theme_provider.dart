@@ -8,6 +8,8 @@ class ThemeProvider extends ChangeNotifier {
   final List<GradientTheme> _studioThemes = [];
   final List<GradientTheme> _cozyThemes = [];
   final List<GradientTheme> _customThemes = [];
+  double _playerMotionSpeed = 0.32;
+  double _playerGlowIntensity = 0.70;
 
   static const Map<String, String> _legacyNameMap = {
     'Крем': 'Sand',
@@ -210,11 +212,15 @@ class ThemeProvider extends ChangeNotifier {
       [..._studioThemes, ..._cozyThemes, ..._customThemes];
 
   GradientTheme get currentTheme => _currentTheme;
+  double get playerMotionSpeed => _playerMotionSpeed;
+  double get playerGlowIntensity => _playerGlowIntensity;
 
   Future<void> initialize() async {
     _customThemes
       ..clear()
       ..addAll(store.getCustomThemes());
+    _playerMotionSpeed = store.playerMotionSpeed;
+    _playerGlowIntensity = store.playerGlowIntensity;
 
     final savedId = store.currentThemeId;
     final rawName = store.currentThemeName;
@@ -246,6 +252,18 @@ class ThemeProvider extends ChangeNotifier {
     _currentTheme = theme;
     await store.setCurrentTheme(id: theme.id, name: theme.name);
     notifyListeners();
+  }
+
+  Future<void> setPlayerMotionSpeed(double speed) async {
+    _playerMotionSpeed = speed.clamp(0.0, 1.0);
+    notifyListeners();
+    await store.setPlayerMotionSpeed(_playerMotionSpeed);
+  }
+
+  Future<void> setPlayerGlowIntensity(double intensity) async {
+    _playerGlowIntensity = intensity.clamp(0.0, 1.0);
+    notifyListeners();
+    await store.setPlayerGlowIntensity(_playerGlowIntensity);
   }
 
   Future<GradientTheme> addCustomTheme(GradientTheme theme) async {

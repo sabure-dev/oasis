@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:oasis/models/track.dart';
 import 'package:oasis/providers/player_provider.dart';
@@ -770,6 +771,8 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                           fallbackColor: accentColor,
                           isPlaying: player.isPlaying,
                           reducedMotion: reducedMotion,
+                          motionSpeed: theme.playerMotionSpeed,
+                          glowIntensity: theme.playerGlowIntensity,
                         ),
                       ),
                       // Subtle blurred artwork texture layered lightly so shifting aurora pops
@@ -852,6 +855,8 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                 resolvedCover: resolvedCover,
                                 backdropCover: backdropCover,
                                 accentColor: accentColor,
+                                motionSpeed: theme.playerMotionSpeed,
+                                glowIntensity: theme.playerGlowIntensity,
                                 fadeDuration: fadeDuration,
                                 reducedMotion: reducedMotion,
                                 isDownloaded: isDownloaded,
@@ -1118,6 +1123,10 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                                             player.isPlaying,
                                                         reducedMotion:
                                                             reducedMotion,
+                                                        motionSpeed: theme
+                                                            .playerMotionSpeed,
+                                                        glowIntensity: theme
+                                                            .playerGlowIntensity,
                                                       ),
                                                       AnimatedScale(
                                                         key: const Key(
@@ -1647,6 +1656,8 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
     required String resolvedCover,
     required String backdropCover,
     required Color accentColor,
+    required double motionSpeed,
+    required double glowIntensity,
     required Duration fadeDuration,
     required bool reducedMotion,
     required bool isDownloaded,
@@ -1703,6 +1714,8 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                       fallbackColor: accentColor,
                                       isPlaying: player.isPlaying,
                                       reducedMotion: reducedMotion,
+                                      motionSpeed: motionSpeed,
+                                      glowIntensity: glowIntensity,
                                     ),
                                   AnimatedScale(
                                     scale: reducedMotion
@@ -2274,6 +2287,124 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
     );
   }
 
+  void _showAtmosphereSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Consumer<ThemeProvider>(
+        builder: (_, tp, __) {
+          final p = ctx.oasis;
+          final speed = tp.playerMotionSpeed;
+          final glow = tp.playerGlowIntensity;
+          final speedLabel = speed <= 0.01
+              ? 'Static'
+              : (speed < 0.42
+                  ? 'Calm · ${(speed * 100).round()}%'
+                  : (speed < 0.72
+                      ? 'Balanced · ${(speed * 100).round()}%'
+                      : 'Lively · ${(speed * 100).round()}%'));
+          return AppleGlassSheet(
+            tintColor: p.accent,
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Player atmosphere',
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Text(
+                      'Motion speed',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      speedLabel,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: speed,
+                  activeColor: p.accent,
+                  inactiveColor: p.border,
+                  onChanged: tp.setPlayerMotionSpeed,
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Text(
+                      'Glow intensity',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${(glow * 100).round()}%',
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: glow,
+                  activeColor: p.accent,
+                  inactiveColor: p.border,
+                  onChanged: tp.setPlayerGlowIntensity,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final preset in const [
+                      ('Static', 0.0, 0.45),
+                      ('Calm', 0.28, 0.65),
+                      ('Balanced', 0.48, 0.78),
+                      ('Lively', 0.85, 0.95),
+                    ])
+                      ChoiceChip(
+                        label: Text(preset.$1),
+                        selected: (speed - preset.$2).abs() < 0.06 &&
+                            (glow - preset.$3).abs() < 0.08,
+                        onSelected: (_) {
+                          tp.setPlayerMotionSpeed(preset.$2);
+                          tp.setPlayerGlowIntensity(preset.$3);
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _showTrackOptionsSheet(
     BuildContext context,
     PlayerProvider player,
@@ -2375,6 +2506,22 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                     onTap: () {
                       Navigator.pop(ctx);
                       SimilarTracksSheet.show(context, track);
+                    },
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(Icons.auto_awesome_rounded, color: p.accent),
+                    title: Text(
+                      'Player atmosphere',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    subtitle: Text(
+                      'Adjust backdrop motion & glow',
+                      style: TextStyle(color: p.textSecondary),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showAtmosphereSheet(context);
                     },
                   ),
                   ListTile(
@@ -3351,12 +3498,16 @@ class _DynamicBackground extends StatefulWidget {
   final Color fallbackColor;
   final bool isPlaying;
   final bool reducedMotion;
+  final double motionSpeed;
+  final double glowIntensity;
 
   const _DynamicBackground({
     required this.imageUrl,
     required this.fallbackColor,
     this.isPlaying = true,
     this.reducedMotion = false,
+    this.motionSpeed = 0.32,
+    this.glowIntensity = 0.70,
   });
 
   @override
@@ -3365,10 +3516,18 @@ class _DynamicBackground extends StatefulWidget {
 
 class _DynamicBackgroundState extends State<_DynamicBackground>
     with TickerProviderStateMixin {
-  late final AnimationController _motion;
+  late final Ticker _ticker;
+  final ValueNotifier<double> _phase = ValueNotifier<double>(0.0);
+  Duration _lastElapsed = Duration.zero;
   late final AnimationController _paletteAnim;
   late List<Color> _fromColors;
   late List<Color> _toColors;
+
+  double _cycleSecondsForSpeed(double speed) {
+    final s = speed.clamp(0.05, 1.0);
+    // Maps 0.05 -> 42s (ultra calm), 0.32 -> ~29s, 0.5 -> ~21s, 1.0 -> 8s.
+    return (42.0 - (s * 34.0)).clamp(8.0, 42.0);
+  }
 
   @override
   void initState() {
@@ -3376,10 +3535,13 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
     final seed = _deriveFallbackPalette(widget.fallbackColor);
     _fromColors = seed;
     _toColors = seed;
-    _motion = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 7),
-    );
+    _ticker = createTicker((elapsed) {
+      final dt = (elapsed - _lastElapsed).inMicroseconds / 1e6;
+      _lastElapsed = elapsed;
+      if (dt <= 0 || dt > 0.25) return;
+      final dur = _cycleSecondsForSpeed(widget.motionSpeed);
+      _phase.value = (_phase.value + dt / dur) % 1.0;
+    });
     _paletteAnim = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 950),
@@ -3393,7 +3555,8 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
   void didUpdateWidget(covariant _DynamicBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isPlaying != widget.isPlaying ||
-        oldWidget.reducedMotion != widget.reducedMotion) {
+        oldWidget.reducedMotion != widget.reducedMotion ||
+        (oldWidget.motionSpeed <= 0.01) != (widget.motionSpeed <= 0.01)) {
       _syncMotion();
     }
     if (oldWidget.imageUrl != widget.imageUrl) {
@@ -3405,16 +3568,21 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
   }
 
   void _syncMotion() {
-    if (widget.reducedMotion || !widget.isPlaying) {
-      _motion.stop(canceled: false);
-    } else if (!_motion.isAnimating) {
-      _motion.repeat();
+    final shouldRun = !widget.reducedMotion &&
+        widget.isPlaying &&
+        widget.motionSpeed > 0.01;
+    if (!shouldRun) {
+      if (_ticker.isActive) _ticker.stop();
+    } else if (!_ticker.isActive) {
+      _lastElapsed = Duration.zero;
+      _ticker.start();
     }
   }
 
   @override
   void dispose() {
-    _motion.dispose();
+    _ticker.dispose();
+    _phase.dispose();
     _paletteAnim.dispose();
     super.dispose();
   }
@@ -3540,10 +3708,10 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
   Widget build(BuildContext context) {
     return RepaintBoundary(
       child: AnimatedBuilder(
-        animation: Listenable.merge([_motion, _paletteAnim]),
+        animation: Listenable.merge([_phase, _paletteAnim]),
         builder: (context, _) {
           final colors = _currentBlendedColors();
-          final p = _motion.value * math.pi * 2;
+          final p = _phase.value * math.pi * 2;
           final w1 = math.sin(p);
           final w2 = math.cos(p);
           final w3 = math.sin(p * 2 + 0.8);
@@ -3568,25 +3736,37 @@ class _DynamicBackgroundState extends State<_DynamicBackground>
                 _AuroraBlob(
                   alignment: Alignment(0.45 + 0.72 * w1, -0.35 + 0.58 * w2),
                   radius: 0.76 + 0.16 * w3,
-                  color: colors[0].withValues(alpha: 0.86),
+                  color: colors[0].withValues(
+                    alpha: (0.88 * (0.28 + 0.72 * widget.glowIntensity))
+                        .clamp(0.0, 0.95),
+                  ),
                 ),
                 // Blob 2: Contrasting secondary glow orbiting across left & center
                 _AuroraBlob(
                   alignment: Alignment(-0.55 + 0.68 * w2, -0.05 + 0.62 * w1),
                   radius: 0.72 + 0.15 * math.cos(p * 2),
-                  color: colors[1].withValues(alpha: 0.80),
+                  color: colors[1].withValues(
+                    alpha: (0.82 * (0.28 + 0.72 * widget.glowIntensity))
+                        .clamp(0.0, 0.92),
+                  ),
                 ),
                 // Blob 3: Rich warm/cool accent sweeping lower right -> upper center
                 _AuroraBlob(
                   alignment: Alignment(0.25 + 0.72 * w4, 0.52 - 0.58 * w2),
                   radius: 0.74 + 0.14 * w1,
-                  color: colors[2].withValues(alpha: 0.76),
+                  color: colors[2].withValues(
+                    alpha: (0.78 * (0.28 + 0.72 * widget.glowIntensity))
+                        .clamp(0.0, 0.90),
+                  ),
                 ),
                 // Blob 4: Bright breathing pulse drifting across the stage
                 _AuroraBlob(
                   alignment: Alignment(-0.08 + 0.64 * w3, 0.22 + 0.54 * w4),
                   radius: 0.62 + 0.18 * w2,
-                  color: colors[0].withValues(alpha: 0.50 + 0.16 * w1),
+                  color: colors[0].withValues(
+                    alpha: ((0.52 + 0.16 * w1) * widget.glowIntensity)
+                        .clamp(0.0, 0.78),
+                  ),
                 ),
               ],
             ),
@@ -3603,6 +3783,8 @@ class _ArtworkBacklightGlow extends StatefulWidget {
   final Color fallbackColor;
   final bool isPlaying;
   final bool reducedMotion;
+  final double motionSpeed;
+  final double glowIntensity;
 
   const _ArtworkBacklightGlow({
     required this.coverUrl,
@@ -3610,6 +3792,8 @@ class _ArtworkBacklightGlow extends StatefulWidget {
     required this.fallbackColor,
     required this.isPlaying,
     required this.reducedMotion,
+    this.motionSpeed = 0.32,
+    this.glowIntensity = 0.70,
   });
 
   @override
@@ -3618,15 +3802,25 @@ class _ArtworkBacklightGlow extends StatefulWidget {
 
 class _ArtworkBacklightGlowState extends State<_ArtworkBacklightGlow>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse;
+  late final Ticker _ticker;
+  final ValueNotifier<double> _phase = ValueNotifier<double>(0.0);
+  Duration _lastElapsed = Duration.zero;
+
+  double _cycleSecondsForSpeed(double speed) {
+    final s = speed.clamp(0.05, 1.0);
+    return (16.0 - (s * 10.0)).clamp(6.0, 16.0);
+  }
 
   @override
   void initState() {
     super.initState();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 4200),
-    );
+    _ticker = createTicker((elapsed) {
+      final dt = (elapsed - _lastElapsed).inMicroseconds / 1e6;
+      _lastElapsed = elapsed;
+      if (dt <= 0 || dt > 0.25) return;
+      final dur = _cycleSecondsForSpeed(widget.motionSpeed);
+      _phase.value = (_phase.value + dt / dur) % 1.0;
+    });
     _sync();
   }
 
@@ -3634,22 +3828,28 @@ class _ArtworkBacklightGlowState extends State<_ArtworkBacklightGlow>
   void didUpdateWidget(covariant _ArtworkBacklightGlow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isPlaying != widget.isPlaying ||
-        oldWidget.reducedMotion != widget.reducedMotion) {
+        oldWidget.reducedMotion != widget.reducedMotion ||
+        (oldWidget.motionSpeed <= 0.01) != (widget.motionSpeed <= 0.01)) {
       _sync();
     }
   }
 
   void _sync() {
-    if (widget.reducedMotion || !widget.isPlaying) {
-      _pulse.stop(canceled: false);
-    } else if (!_pulse.isAnimating) {
-      _pulse.repeat(reverse: true);
+    final shouldRun = !widget.reducedMotion &&
+        widget.isPlaying &&
+        widget.motionSpeed > 0.01;
+    if (!shouldRun) {
+      if (_ticker.isActive) _ticker.stop();
+    } else if (!_ticker.isActive) {
+      _lastElapsed = Duration.zero;
+      _ticker.start();
     }
   }
 
   @override
   void dispose() {
-    _pulse.dispose();
+    _ticker.dispose();
+    _phase.dispose();
     super.dispose();
   }
 
@@ -3672,11 +3872,12 @@ class _ArtworkBacklightGlowState extends State<_ArtworkBacklightGlow>
     return IgnorePointer(
       child: RepaintBoundary(
         child: AnimatedBuilder(
-          animation: _pulse,
+          animation: _phase,
           builder: (context, child) {
-            final t = Curves.easeInOutSine.transform(_pulse.value);
-            final scale = widget.isPlaying ? (1.08 + 0.10 * t) : 0.96;
-            final opacity = widget.isPlaying ? (0.68 + 0.22 * t) : 0.34;
+            final t = 0.5 - 0.5 * math.cos(_phase.value * math.pi * 2);
+            final scale = widget.isPlaying ? (1.06 + 0.09 * t) : 0.96;
+            final baseOpacity = widget.isPlaying ? (0.64 + 0.22 * t) : 0.34;
+            final opacity = (baseOpacity * widget.glowIntensity).clamp(0.0, 0.95);
             return Transform.translate(
               offset: Offset(0, widget.isPlaying ? 12 + 4 * t : 6),
               child: Transform.scale(

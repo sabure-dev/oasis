@@ -22,6 +22,8 @@ class LocalStore {
   final Map<String, int> _playCounts = {};
   int _totalListeningSeconds = 0;
   int _crossfadeSeconds = 0;
+  double _playerMotionSpeed = 0.32;
+  double _playerGlowIntensity = 0.70;
   List<String> _cachedUploadIds = [];
   String? _currentThemeName;
   String? _currentThemeId;
@@ -114,6 +116,12 @@ class LocalStore {
           (data['total_listening_seconds'] as num?)?.toInt() ?? 0;
       _crossfadeSeconds =
           ((data['crossfade_seconds'] as num?)?.toInt() ?? 0).clamp(0, 8);
+      _playerMotionSpeed =
+          ((data['player_motion_speed'] as num?)?.toDouble() ?? 0.32)
+              .clamp(0.0, 1.0);
+      _playerGlowIntensity =
+          ((data['player_glow_intensity'] as num?)?.toDouble() ?? 0.70)
+              .clamp(0.0, 1.0);
 
       _currentThemeName = data['current_theme_name'] as String?;
       _currentThemeId = data['current_theme_id'] as String?;
@@ -138,6 +146,8 @@ class LocalStore {
       'play_counts': _playCounts,
       'total_listening_seconds': _totalListeningSeconds,
       'crossfade_seconds': _crossfadeSeconds,
+      'player_motion_speed': _playerMotionSpeed,
+      'player_glow_intensity': _playerGlowIntensity,
       'current_theme_name': _currentThemeName,
       'current_theme_id': _currentThemeId,
     });
@@ -221,6 +231,21 @@ class LocalStore {
 
   Future<void> setCrossfadeSeconds(int seconds) async {
     _crossfadeSeconds = seconds.clamp(0, 8);
+    await _persist();
+  }
+
+  // --- Fullscreen player atmosphere preferences ---
+
+  double get playerMotionSpeed => _playerMotionSpeed;
+  double get playerGlowIntensity => _playerGlowIntensity;
+
+  Future<void> setPlayerMotionSpeed(double value) async {
+    _playerMotionSpeed = value.clamp(0.0, 1.0);
+    await _persist();
+  }
+
+  Future<void> setPlayerGlowIntensity(double value) async {
+    _playerGlowIntensity = value.clamp(0.0, 1.0);
     await _persist();
   }
 

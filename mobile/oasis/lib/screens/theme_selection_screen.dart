@@ -20,6 +20,107 @@ class ThemeSelectionScreen extends StatelessWidget {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
             children: [
+              const OasisSectionHeader(title: 'Player atmosphere'),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  borderRadius: BorderRadius.circular(OasisRadii.lg),
+                  border: Border.all(color: p.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          'Motion speed',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          themeProvider.playerMotionSpeed <= 0.01
+                              ? 'Static'
+                              : '${(themeProvider.playerMotionSpeed * 100).round()}%',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: themeProvider.playerMotionSpeed,
+                      activeColor: p.accent,
+                      inactiveColor: p.border,
+                      onChanged: themeProvider.setPlayerMotionSpeed,
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Text(
+                          'Glow intensity',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${(themeProvider.playerGlowIntensity * 100).round()}%',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: themeProvider.playerGlowIntensity,
+                      activeColor: p.accent,
+                      inactiveColor: p.border,
+                      onChanged: themeProvider.setPlayerGlowIntensity,
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final preset in const [
+                          ('Static', 0.0, 0.45),
+                          ('Calm', 0.28, 0.65),
+                          ('Balanced', 0.48, 0.78),
+                          ('Lively', 0.85, 0.95),
+                        ])
+                          ChoiceChip(
+                            label: Text(preset.$1),
+                            selected:
+                                (themeProvider.playerMotionSpeed - preset.$2)
+                                            .abs() <
+                                        0.06 &&
+                                    (themeProvider.playerGlowIntensity -
+                                                preset.$3)
+                                            .abs() <
+                                        0.08,
+                            onSelected: (_) {
+                              themeProvider.setPlayerMotionSpeed(preset.$2);
+                              themeProvider.setPlayerGlowIntensity(preset.$3);
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
               const OasisSectionHeader(title: 'Studio'),
               const SizedBox(height: 12),
               ...themeProvider.studioThemes.map(
