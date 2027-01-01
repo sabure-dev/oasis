@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
-from core.email import send_email
+from core.email import is_email_configured, send_email
 from core.exceptions import (
     InvalidCredentials,
     InvalidToken,
@@ -213,7 +213,7 @@ class UserService:
             "github": bool(settings.GITHUB_CLIENT_ID and settings.GITHUB_CLIENT_SECRET),
             "magic_link": True,
             "qr": True,
-            "smtp_configured": bool(settings.SMTP_USER and settings.SMTP_PASSWORD),
+            "smtp_configured": is_email_configured(),
         }
 
     async def _find_or_create_verified_user(self, email: str, preferred_username: str = "") -> User:
@@ -258,7 +258,7 @@ class UserService:
         base_url = settings.FRONTEND_URL.rstrip("/")
         link = f"{base_url}/#magic_token={token}"
 
-        smtp_ready = bool(settings.SMTP_USER and settings.SMTP_PASSWORD)
+        smtp_ready = is_email_configured()
         if smtp_ready:
             subject = "Your Oasis sign-in link"
             body = (

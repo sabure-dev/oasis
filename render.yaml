@@ -40,6 +40,10 @@ services:
         sync: false
       - key: SMTP_PASSWORD
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: "Oasis <onboarding@resend.dev>"
       - key: FRONTEND_URL
         sync: false
       - key: BACKEND_PUBLIC_URL
