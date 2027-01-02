@@ -8,7 +8,7 @@
 PRODUCT_NAME = oasis
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.example.oasis
+PRODUCT_BUNDLE_IDENTIFIER = dev.sabure.oasis
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2025 com.example. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2027 sabure-dev. All rights reserved.

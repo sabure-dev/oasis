@@ -253,6 +253,15 @@ class ApiService {
     }
   }
 
+  Future<void> deleteAccount() async {
+    try {
+      await _dio.delete('/auth/me');
+    } on DioException catch (e) {
+      throw Exception(_extractError(e, 'Failed to delete account'));
+    }
+    await _storage.deleteAll();
+  }
+
   Future<User> getUserProfile() async {
     try {
       final response = await _dio.get('/auth/me');

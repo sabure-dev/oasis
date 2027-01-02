@@ -101,6 +101,19 @@ class UserService:
         # Stateless JWT logout; hook for future token revocation list in Redis.
         return None
 
+    async def delete_account(self, user_id: int) -> None:
+        from sqlalchemy import delete
+        from music.models import Playlist, UserSyncState
+
+        user = await self.repository.get_by_id(self.db, user_id)
+        if not user:
+            raise UserNotFound("User not found")
+        # Explicitly clear child rows so deletion works even on DBs without CASCADE.
+        await self.db.execute(delete(Playlist).where(Playlist.user_id == user_id))
+        await self.db.execute(delete(UserSyncState).where(UserSyncState.user_id == user_id))
+        await self.db.delete(user)
+        await self.db.commit()
+
     async def request_verification(self, user_id: int, background_tasks: BackgroundTasks):
         user = await self.repository.get_by_id(self.db, user_id)
         if not user:

@@ -226,4 +226,12 @@ class AuthProvider extends ChangeNotifier {
     _isOffline = false;
     notifyListeners();
   }
+
+  Future<void> deleteAccount() async {
+    await _apiService.deleteAccount();
+    _isAuthenticated = false;
+    _currentUser = null;
+    _isOffline = false;
+    notifyListeners();
+  }
 }

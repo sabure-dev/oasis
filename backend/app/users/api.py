@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from config import settings
 from core.dependencies import get_current_user_id
+from core.rate_limit import rate_limit
 from users.dependencies import get_user_service, get_current_user
 from users.models import User
 from users.schemas import (
@@ -17,7 +18,12 @@ from users.service import UserService
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=TokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("auth_register", 8, 3600))],
+)
 async def register(
         background_tasks: BackgroundTasks,
         user_data: UserRegister,
@@ -31,7 +37,11 @@ async def register(
     )
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit("auth_login", 15, 300))],
+)
 async def login(
         credentials: UserLogin,
         service: Annotated[UserService, Depends(get_user_service)]
@@ -65,7 +75,19 @@ async def read_users_me(
     return current_user
 
 
-@router.post("/verify/request")
+@router.delete("/me")
+async def delete_my_account(
+        user_id: Annotated[int, Depends(get_current_user_id)],
+        service: Annotated[UserService, Depends(get_user_service)],
+):
+    await service.delete_account(user_id)
+    return {"message": "Account deleted"}
+
+
+@router.post(
+    "/verify/request",
+    dependencies=[Depends(rate_limit("auth_verify", 5, 900))],
+)
 async def request_verification_code(
         background_tasks: BackgroundTasks,
         current_user: Annotated[User, Depends(get_current_user)],
@@ -83,7 +105,10 @@ async def confirm_email(
     return await service.verify_email(current_user.id, data.code)
 
 
-@router.post("/forgot-password")
+@router.post(
+    "/forgot-password",
+    dependencies=[Depends(rate_limit("auth_forgot", 5, 900))],
+)
 async def forgot_password(
         data: ForgotPasswordRequest,
         background_tasks: BackgroundTasks,
@@ -107,7 +132,10 @@ async def get_auth_providers(
     return service.get_auth_providers()
 
 
-@router.post("/magic-link/request")
+@router.post(
+    "/magic-link/request",
+    dependencies=[Depends(rate_limit("auth_magic", 5, 600))],
+)
 async def request_magic_link(
         data: MagicLinkRequest,
         background_tasks: BackgroundTasks,

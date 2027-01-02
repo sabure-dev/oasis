@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from core.dependencies import get_current_user_id
+from core.rate_limit import rate_limit
 from database import get_db
 from music.dependencies import get_music_service
 from music.models import UserSyncState
@@ -312,7 +313,10 @@ def _pick_best_cover_url(identifier: str, files: list[dict]) -> str | None:
     return f"{settings.INTERNET_ARCHIVE_BASE_URL.rstrip('/')}/download/{safe_id}/{encoded_path}"
 
 
-@router.get("/cover/{identifier}")
+@router.get(
+    "/cover/{identifier}",
+    dependencies=[Depends(rate_limit("music_cover", 240, 60))],
+)
 async def proxy_cover(
         identifier: Annotated[str, Path(min_length=1)],
         w: Annotated[int | None, Query(ge=64, le=1200)] = None,
@@ -404,7 +408,10 @@ async def proxy_cover(
         )
 
 
-@router.get("/search")
+@router.get(
+    "/search",
+    dependencies=[Depends(rate_limit("music_search", 60, 60))],
+)
 async def search_tracks(
         query: Annotated[str, Query(min_length=1)],
         offset: Annotated[int, Query(ge=0)] = 0,

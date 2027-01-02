@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:oasis/providers/auth_provider.dart';
@@ -8,6 +9,7 @@ import 'package:oasis/screens/theme_selection_screen.dart';
 import 'package:oasis/services/api_service.dart';
 import 'package:oasis/services/app_updater.dart';
 import 'package:oasis/services/audio_cache.dart';
+import 'package:oasis/services/browser_redirect.dart';
 import 'package:oasis/services/playlist_io.dart';
 import 'package:oasis/services/storage_backend.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
@@ -545,6 +547,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ],
                   Divider(color: p.border, height: 1),
                   _SettingsRow(
+                    icon: Icons.bug_report_outlined,
+                    title: 'Report a bug / Feedback',
+                    subtitle: 'Opens GitHub Issues with app version',
+                    onTap: () => _openBugReport(context),
+                  ),
+                  Divider(color: p.border, height: 1),
+                  _SettingsRow(
                     icon: Icons.info_outline_rounded,
                     title: 'About Oasis',
                     subtitle: 'v$_versionLabel · Powered by Internet Archive',
@@ -571,8 +580,98 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
+            if (auth.isAuthenticated) ...[
+              const SizedBox(height: 12),
+              Center(
+                child: TextButton.icon(
+                  onPressed: () => _showDeleteAccountDialog(context),
+                  icon: Icon(
+                    Icons.delete_forever_outlined,
+                    size: 17,
+                    color: p.textTertiary,
+                  ),
+                  label: Text(
+                    'Delete account',
+                    style: TextStyle(
+                      color: p.textTertiary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  void _openBugReport(BuildContext context) {
+    final player = context.read<PlayerProvider>();
+    final platform = kIsWeb ? 'Web' : defaultTargetPlatform.name;
+    final lastErr = player.lastError?.trim() ?? '';
+    final body = [
+      '### Description',
+      'What happened?',
+      '',
+      '### Environment',
+      '- App version: v$_versionLabel',
+      '- Platform: $platform',
+      if (lastErr.isNotEmpty) '- Last player error: `$lastErr`',
+    ].join('\n');
+    final uri = Uri.https(
+      'github.com',
+      '/sabure-dev/oasis/issues/new',
+      {
+        'title': '[v$_versionLabel] ',
+        'body': body,
+      },
+    );
+    openExternalUrl(uri.toString());
+  }
+
+  void _showDeleteAccountDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => buildOasisDialog(
+        context,
+        title: const Text('Delete account permanently?'),
+        content: const Text(
+          'Your account, synced library, and server-side playlists will be permanently deleted. Local audio files on your device are not affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: OasisPalette.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final playerProvider = context.read<PlayerProvider>();
+              final authProvider = context.read<AuthProvider>();
+              try {
+                await authProvider.deleteAccount();
+                await playerProvider.clearDataOnLogout();
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Could not delete account: ${e.toString().replaceFirst('Exception: ', '')}',
+                      ),
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Delete account'),
+          ),
+        ],
       ),
     );
   }
