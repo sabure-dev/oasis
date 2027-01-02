@@ -1,4 +1,4 @@
-# Render Blueprint for Oasis Backend (FastAPI + PostgreSQL + Redis/Key Value)
+# Render Blueprint for Oasis Backend (FastAPI + Redis/Key Value; Postgres on Supabase Free)
 # Docs: https://render.com/docs/blueprint-spec
 
 services:
@@ -11,10 +11,9 @@ services:
     # User audio files are stored 100% locally on the client device (IndexedDB / app storage),
     # so no persistent server disk is required.
     envVars:
+      # Set to your Supabase Session Pooler URI (port 5432, IPv4-compatible) in Render Environment.
       - key: DATABASE_URL
-        fromDatabase:
-          name: oasis-db
-          property: connectionString
+        sync: false
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -64,9 +63,3 @@ services:
     plan: free
     ipAllowList: []
     maxmemoryPolicy: noeviction
-
-databases:
-  - name: oasis-db
-    plan: free
-    databaseName: oasis_db
-    user: oasis_user
