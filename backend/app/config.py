@@ -1,7 +1,9 @@
+import json
 from pathlib import Path
+from typing import Annotated
 
 from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).parent.parent
 ENV_FILE_PATH = PROJECT_ROOT / ".env"
@@ -36,24 +38,25 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379"
 
     INTERNET_ARCHIVE_BASE_URL: str = "https://archive.org"
-    CORS_ORIGINS: list[str] = ["*"]
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = ["*"]
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, v):
+        if isinstance(v, list):
+            return [str(x).strip() for x in v if str(x).strip()] or ["*"]
         if isinstance(v, str):
             raw = v.strip()
             if not raw:
                 return ["*"]
             if raw.startswith("["):
-                import json
                 try:
                     parsed = json.loads(raw)
                     if isinstance(parsed, list):
-                        return [str(x).strip() for x in parsed if str(x).strip()]
+                        return [str(x).strip() for x in parsed if str(x).strip()] or ["*"]
                 except Exception:
                     pass
-            return [item.strip() for item in raw.split(",") if item.strip()]
+            return [item.strip() for item in raw.split(",") if item.strip()] or ["*"]
         return v
 
     SECRET_KEY: str
