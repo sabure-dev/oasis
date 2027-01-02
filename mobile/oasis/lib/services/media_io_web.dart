@@ -76,6 +76,14 @@ extension type _FileList(JSObject _) implements JSObject {
 
 bool get supportsLocalImagePicker => true;
 
+bool get supportsAudioExport => false;
+
+Future<String?> saveAudioFileToDevice({
+  required String sourcePath,
+  required String filename,
+}) async =>
+    null;
+
 /// Picks an image file on Web, resizes to max 512px JPEG via `<canvas>`, and
 /// returns a compact `data:image/jpeg;base64,...` URI ready for LocalStore.
 Future<String?> pickCoverImageAsDataUri() {

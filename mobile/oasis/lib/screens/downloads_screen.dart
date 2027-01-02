@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:oasis/models/track.dart';
 import 'package:oasis/providers/player_provider.dart';
+import 'package:oasis/services/media_io.dart';
 import 'package:oasis/services/storage_backend.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
 import 'package:oasis/widgets/track_tile.dart';
@@ -18,6 +19,82 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   List<Track> _tracks = [];
   String _query = '';
   bool _isLoading = true;
+  bool _isExporting = false;
+
+  String _exportFilename(Track track) {
+    final ext = (() {
+      final path = (track.localPath ?? '').toLowerCase();
+      for (final e in const ['.flac', '.wav', '.m4a', '.ogg', '.opus', '.mp3']) {
+        if (path.endsWith(e)) return e;
+      }
+      return '.mp3';
+    })();
+    final base = track.artist.trim().isNotEmpty &&
+            track.artist.toLowerCase() != 'unknown'
+        ? '${track.artist.trim()} - ${track.title.trim()}'
+        : track.title.trim();
+    final safe = base
+        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return '${safe.isEmpty ? 'track' : safe}$ext';
+  }
+
+  Future<void> _exportTrack(Track track) async {
+    final path = track.localPath;
+    if (path == null || path.isEmpty) return;
+    final saved = await saveAudioFileToDevice(
+      sourcePath: path,
+      filename: _exportFilename(track),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            saved != null
+                ? 'Saved to $saved'
+                : 'Could not export "${track.title}"',
+          ),
+        ),
+      );
+  }
+
+  Future<void> _exportAll() async {
+    if (_isExporting || _tracks.isEmpty) return;
+    setState(() => _isExporting = true);
+    var savedCount = 0;
+    String? lastDest;
+    for (final track in _tracks) {
+      final path = track.localPath;
+      if (path == null || path.isEmpty) continue;
+      final res = await saveAudioFileToDevice(
+        sourcePath: path,
+        filename: _exportFilename(track),
+      );
+      if (res != null) {
+        savedCount++;
+        lastDest = res;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _isExporting = false);
+    final folder = lastDest != null && lastDest.contains('/')
+        ? lastDest.substring(0, lastDest.lastIndexOf('/'))
+        : 'Music/Oasis';
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            savedCount > 0
+                ? 'Exported $savedCount ${savedCount == 1 ? 'track' : 'tracks'} to $folder'
+                : 'Could not export tracks',
+          ),
+        ),
+      );
+  }
 
   @override
   void initState() {
@@ -107,6 +184,18 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       appBar: AppBar(
         title: const Text('Downloads'),
         actions: [
+          if (_tracks.isNotEmpty && supportsAudioExport)
+            IconButton(
+              tooltip: 'Export all to Music / Downloads',
+              icon: _isExporting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.file_download_outlined),
+              onPressed: _isExporting ? null : _exportAll,
+            ),
           if (_tracks.isNotEmpty)
             IconButton(
               tooltip: 'Delete all',
@@ -227,20 +316,41 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                   isPlaying: isCurrent && player.isPlaying,
                                   onTap: () =>
                                       player.play(track, playlist: filtered),
-                                  trailing: IconButton(
-                                    tooltip: 'Remove download',
-                                    constraints: const BoxConstraints(
-                                      minWidth: 34,
-                                      minHeight: 34,
-                                    ),
-                                    padding: const EdgeInsets.all(6),
-                                    visualDensity: VisualDensity.compact,
-                                    icon: Icon(
-                                      Icons.delete_outline_rounded,
-                                      color: p.textSecondary,
-                                      size: 20,
-                                    ),
-                                    onPressed: () => _deleteTrack(track),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (supportsAudioExport)
+                                        IconButton(
+                                          tooltip: 'Save as file',
+                                          constraints: const BoxConstraints(
+                                            minWidth: 34,
+                                            minHeight: 34,
+                                          ),
+                                          padding: const EdgeInsets.all(6),
+                                          visualDensity: VisualDensity.compact,
+                                          icon: Icon(
+                                            Icons.file_download_outlined,
+                                            color: p.textSecondary,
+                                            size: 20,
+                                          ),
+                                          onPressed: () => _exportTrack(track),
+                                        ),
+                                      IconButton(
+                                        tooltip: 'Remove download',
+                                        constraints: const BoxConstraints(
+                                          minWidth: 34,
+                                          minHeight: 34,
+                                        ),
+                                        padding: const EdgeInsets.all(6),
+                                        visualDensity: VisualDensity.compact,
+                                        icon: Icon(
+                                          Icons.delete_outline_rounded,
+                                          color: p.textSecondary,
+                                          size: 20,
+                                        ),
+                                        onPressed: () => _deleteTrack(track),
+                                      ),
+                                    ],
                                   ),
                                 );
                               },
