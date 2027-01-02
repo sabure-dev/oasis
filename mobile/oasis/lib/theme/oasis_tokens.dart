@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -468,6 +469,15 @@ class OasisArtwork extends StatelessWidget {
     final FilterQuality quality =
         size >= 120 ? FilterQuality.high : FilterQuality.medium;
     final resolved = ApiService.resolveCoverUrl(url, width: requestWidth);
+    Uint8List? memoryBytes;
+    if (url.startsWith('data:image/')) {
+      final comma = url.indexOf(',');
+      if (comma != -1) {
+        try {
+          memoryBytes = base64Decode(url.substring(comma + 1));
+        } catch (_) {}
+      }
+    }
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -477,7 +487,14 @@ class OasisArtwork extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (resolved.isNotEmpty)
+            if (memoryBytes != null)
+              Image.memory(
+                memoryBytes,
+                fit: BoxFit.cover,
+                filterQuality: quality,
+                errorBuilder: (_, __, ___) => _fallback(url, baseColor, p),
+              )
+            else if (resolved.isNotEmpty)
               Image.network(
                 resolved,
                 fit: BoxFit.cover,

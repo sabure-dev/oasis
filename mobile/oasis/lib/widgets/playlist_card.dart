@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:oasis/models/playlist.dart';
 import 'package:oasis/providers/player_provider.dart';
@@ -133,6 +135,18 @@ class PlaylistCollageArtwork extends StatelessWidget {
   }
 
   Widget _tile(String url, Color fallback) {
+    if (url.startsWith('data:image/')) {
+      final comma = url.indexOf(',');
+      if (comma != -1) {
+        try {
+          return Image.memory(
+            base64Decode(url.substring(comma + 1)),
+            fit: BoxFit.cover,
+            filterQuality: FilterQuality.medium,
+          );
+        } catch (_) {}
+      }
+    }
     return Image.network(
       url,
       fit: BoxFit.cover,

@@ -2524,6 +2524,23 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                       _showAtmosphereSheet(context);
                     },
                   ),
+                  SwitchListTile(
+                    dense: true,
+                    secondary: Icon(
+                      Icons.all_inclusive_rounded,
+                      color: pp.autoplayEnabled ? p.accent : p.textSecondary,
+                    ),
+                    title: Text(
+                      'Autoplay (same artist)',
+                      style: TextStyle(color: p.textPrimary),
+                    ),
+                    subtitle: Text(
+                      'Keep playing tracks by the same artist',
+                      style: TextStyle(color: p.textSecondary),
+                    ),
+                    value: pp.autoplayEnabled,
+                    onChanged: pp.setAutoplayEnabled,
+                  ),
                   ListTile(
                     dense: true,
                     leading: Icon(Icons.tune_rounded, color: p.textSecondary),

@@ -24,6 +24,7 @@ class LocalStore {
   int _crossfadeSeconds = 0;
   double _playerMotionSpeed = 0.32;
   double _playerGlowIntensity = 0.70;
+  bool _autoplayEnabled = true;
   List<String> _cachedUploadIds = [];
   String? _currentThemeName;
   String? _currentThemeId;
@@ -122,6 +123,7 @@ class LocalStore {
       _playerGlowIntensity =
           ((data['player_glow_intensity'] as num?)?.toDouble() ?? 0.70)
               .clamp(0.0, 1.0);
+      _autoplayEnabled = data['autoplay_enabled'] as bool? ?? true;
 
       _currentThemeName = data['current_theme_name'] as String?;
       _currentThemeId = data['current_theme_id'] as String?;
@@ -148,6 +150,7 @@ class LocalStore {
       'crossfade_seconds': _crossfadeSeconds,
       'player_motion_speed': _playerMotionSpeed,
       'player_glow_intensity': _playerGlowIntensity,
+      'autoplay_enabled': _autoplayEnabled,
       'current_theme_name': _currentThemeName,
       'current_theme_id': _currentThemeId,
     });
@@ -246,6 +249,13 @@ class LocalStore {
 
   Future<void> setPlayerGlowIntensity(double value) async {
     _playerGlowIntensity = value.clamp(0.0, 1.0);
+    await _persist();
+  }
+
+  bool get autoplayEnabled => _autoplayEnabled;
+
+  Future<void> setAutoplayEnabled(bool enabled) async {
+    _autoplayEnabled = enabled;
     await _persist();
   }
 

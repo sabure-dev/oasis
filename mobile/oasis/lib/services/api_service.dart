@@ -67,6 +67,31 @@ class ApiService {
               }
             }
           }
+          // Soft auto-retry for transient Render cold-start / 502-504 responses on idempotent GETs.
+          final method = error.requestOptions.method.toUpperCase();
+          final isTransientStatus =
+              statusCode == 502 || statusCode == 503 || statusCode == 504;
+          final isTransientNet =
+              error.type == DioExceptionType.connectionTimeout ||
+              error.type == DioExceptionType.connectionError;
+          final coldRetries =
+              (error.requestOptions.extra['coldRetries'] as int?) ?? 0;
+          if (method == 'GET' &&
+              (isTransientStatus || isTransientNet) &&
+              coldRetries < 2) {
+            final opts = error.requestOptions;
+            opts.extra['coldRetries'] = coldRetries + 1;
+            await Future<void>.delayed(
+              Duration(milliseconds: 1500 * (coldRetries + 1)),
+            );
+            try {
+              final response = await _dio.fetch(opts);
+              return handler.resolve(response);
+            } on DioException catch (retryError) {
+              return handler.next(retryError);
+            }
+          }
+
           handler.next(error);
         },
       ),

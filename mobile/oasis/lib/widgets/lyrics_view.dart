@@ -4,6 +4,7 @@ import 'package:oasis/models/track.dart';
 import 'package:oasis/providers/player_provider.dart';
 import 'package:oasis/services/lyrics_service.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
+import 'package:oasis/widgets/lyric_quote_card_sheet.dart';
 
 /// Borderless Apple Music-style live synchronized lyrics panel powered by LRCLIB.
 /// Floats directly over the blurred album-art backdrop with soft top/bottom edge fade,
@@ -146,13 +147,15 @@ class _LyricsViewState extends State<LyricsView> {
     });
   }
 
-  void _copyLine(String text) {
-    Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        const SnackBar(content: Text('Copied lyric line')),
-      );
+  void _openQuoteCard(List<String> lines, int initialIndex) {
+    if (lines.isEmpty) return;
+    LyricQuoteCardSheet.show(
+      context,
+      track: widget.track,
+      allLines: lines,
+      initialIndex: initialIndex,
+      accentColor: widget.accentColor,
+    );
   }
 
   void _cycleFontSize() {
@@ -392,7 +395,10 @@ class _LyricsViewState extends State<LyricsView> {
                       setState(() => _userScrolling = false);
                       widget.player.seek(line.timestamp);
                     },
-                    onLongPress: () => _copyLine(line.text),
+                    onLongPress: () => _openQuoteCard(
+                      [for (final l in lines) l.text],
+                      idx,
+                    ),
                     child: Padding(
                       padding: EdgeInsets.symmetric(
                         vertical: widget.compact ? 11 : 12,
@@ -475,7 +481,18 @@ class _LyricsViewState extends State<LyricsView> {
         widget.bottomPadding ?? (widget.showHeader ? 72 : 120),
       ),
       child: GestureDetector(
-        onLongPress: () => _copyLine(_result!.plainLyrics),
+        onLongPress: () {
+          final plainLines = _result!.plainLyrics
+              .split('\n')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+          if (plainLines.isNotEmpty) {
+            _openQuoteCard(plainLines, 0);
+          } else {
+            Clipboard.setData(ClipboardData(text: _result!.plainLyrics));
+          }
+        },
         child: Text(
           _result!.plainLyrics,
           style: TextStyle(

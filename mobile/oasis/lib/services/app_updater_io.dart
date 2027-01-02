@@ -8,8 +8,8 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_updater_types.dart';
 
-const String _githubReleasesLatestUrl =
-    'https://api.github.com/repos/sabure-dev/oasis/releases/latest';
+const String _githubReleasesListUrl =
+    'https://api.github.com/repos/sabure-dev/oasis/releases?per_page=10';
 const MethodChannel _updaterChannel = MethodChannel('com.oasis.music/updater');
 
 final Dio _updateDio = Dio(
@@ -35,34 +35,42 @@ Future<AppUpdateInfo?> checkForAppUpdate() async {
   if (!supportsInAppApkUpdate) return null;
   try {
     final current = await getInstalledVersionLabel();
-    final resp = await _updateDio.get<dynamic>(_githubReleasesLatestUrl);
-    if (resp.data is! Map) return null;
-    final data = Map<String, dynamic>.from(resp.data as Map);
-    final tag = (data['tag_name'] ?? '').toString().trim();
-    if (tag.isEmpty || !isRemoteVersionNewer(tag, current)) return null;
-
+    final resp = await _updateDio.get<dynamic>(_githubReleasesListUrl);
+    if (resp.data is! List) return null;
     final wantedExt = Platform.isMacOS ? '.dmg' : '.apk';
-    final assets = data['assets'] as List<dynamic>? ?? const [];
-    String? assetUrl;
-    int sizeBytes = 0;
-    for (final raw in assets) {
-      if (raw is! Map) continue;
-      final name = (raw['name'] ?? '').toString().toLowerCase();
-      if (name.endsWith(wantedExt)) {
-        assetUrl = raw['browser_download_url']?.toString();
-        sizeBytes = (raw['size'] as num?)?.toInt() ?? 0;
-        break;
-      }
-    }
-    if (assetUrl == null || assetUrl.isEmpty) return null;
 
-    return AppUpdateInfo(
-      version: tag.replaceFirst(RegExp(r'^v', caseSensitive: false), ''),
-      currentVersion: current,
-      apkUrl: assetUrl,
-      notes: (data['body'] ?? '').toString().trim(),
-      sizeBytes: sizeBytes,
-    );
+    // Walk recent releases so a delayed/missing binary on one platform never
+    // hides newer available releases for the current platform.
+    for (final item in resp.data as List<dynamic>) {
+      if (item is! Map) continue;
+      final data = Map<String, dynamic>.from(item);
+      if (data['draft'] == true || data['prerelease'] == true) continue;
+      final tag = (data['tag_name'] ?? '').toString().trim();
+      if (tag.isEmpty || !isRemoteVersionNewer(tag, current)) continue;
+
+      final assets = data['assets'] as List<dynamic>? ?? const [];
+      String? assetUrl;
+      int sizeBytes = 0;
+      for (final raw in assets) {
+        if (raw is! Map) continue;
+        final name = (raw['name'] ?? '').toString().toLowerCase();
+        if (name.endsWith(wantedExt)) {
+          assetUrl = raw['browser_download_url']?.toString();
+          sizeBytes = (raw['size'] as num?)?.toInt() ?? 0;
+          break;
+        }
+      }
+      if (assetUrl == null || assetUrl.isEmpty) continue;
+
+      return AppUpdateInfo(
+        version: tag.replaceFirst(RegExp(r'^v', caseSensitive: false), ''),
+        currentVersion: current,
+        apkUrl: assetUrl,
+        notes: (data['body'] ?? '').toString().trim(),
+        sizeBytes: sizeBytes,
+      );
+    }
+    return null;
   } catch (e) {
     debugPrint('Update check skipped: $e');
     return null;

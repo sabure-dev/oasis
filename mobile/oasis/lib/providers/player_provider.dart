@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:audio_service/audio_service.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:oasis/models/playlist.dart';
 import 'package:oasis/models/saved_collection.dart';
@@ -39,6 +40,13 @@ class PlayerProvider with ChangeNotifier {
   double _playbackRate = 1.0;
   bool _isShuffle = false;
   LoopMode _loopMode = LoopMode.off;
+  final List<Track> _playHistory = [];
+  final List<Track> _forwardHistory = [];
+  bool _isHistoryNav = false;
+  bool _autoplayLoading = false;
+  String? _preloadedTrackId;
+  final Map<String, String> _preloadedStreamUrls = {};
+  static const int _maxPlayHistory = 50;
 
   Duration _totalDuration = Duration.zero;
   Duration _currentPosition = Duration.zero;
@@ -89,6 +97,23 @@ class PlayerProvider with ChangeNotifier {
   String? get lastError => _lastError;
   bool get isShuffle => _isShuffle;
   LoopMode get loopMode => _loopMode;
+  bool get autoplayEnabled => store.autoplayEnabled;
+  bool get autoplayLoading => _autoplayLoading;
+
+  Future<void> setAutoplayEnabled(bool enabled) async {
+    await store.setAutoplayEnabled(enabled);
+    notifyListeners();
+  }
+
+  Future<void> toggleAutoplay() => setAutoplayEnabled(!autoplayEnabled);
+
+  Future<void> setPlaylistCover(Playlist playlist, String coverUrlOrDataUri) async {
+    if (playlist.name == 'Favorites') return;
+    playlist.coverImage = coverUrlOrDataUri.trim();
+    await store.putPlaylist(playlist);
+    _playlists = store.getAllPlaylists();
+    notifyListeners();
+  }
 
   List<Playlist> get playlists =>
       _playlists.where((p) => p.name != 'History' && !p.isDeleted).toList();
@@ -652,6 +677,9 @@ class PlayerProvider with ChangeNotifier {
 
   Future<void> play(Track track, {List<Track>? playlist}) async {
     _lastError = null;
+    final fromHistory = _isHistoryNav;
+    _isHistoryNav = false;
+    final prevTrack = _currentTrack;
 
     if (playlist != null) {
       _currentPlaylist = List<Track>.from(playlist);
@@ -669,6 +697,14 @@ class PlayerProvider with ChangeNotifier {
         await _audioHandler.play();
       }
       return;
+    }
+
+    if (!fromHistory && prevTrack != null && prevTrack.id != track.id) {
+      _playHistory.add(prevTrack);
+      if (_playHistory.length > _maxPlayHistory) {
+        _playHistory.removeAt(0);
+      }
+      _forwardHistory.clear();
     }
 
     _isBuffering = true;
@@ -765,7 +801,8 @@ class PlayerProvider with ChangeNotifier {
       } else {
         final rawUrl = (streamUrl != null && streamUrl.isNotEmpty)
             ? streamUrl
-            : await _apiService.getStreamUrl(playableTrack.id);
+            : (_preloadedStreamUrls[playableTrack.id] ??
+                await _apiService.getStreamUrl(playableTrack.id));
         final url = ApiService.resolveStreamUrl(rawUrl);
         if (url.isEmpty) {
           throw Exception('No stream URL returned for this track');
@@ -786,6 +823,7 @@ class PlayerProvider with ChangeNotifier {
       if ((_playbackRate - 1.0).abs() > 0.001) {
         await handler.setPlaybackRate(_playbackRate);
       }
+      unawaited(_preloadNextTrack());
     } on SessionExpiredException {
       _isPlaying = false;
       rethrow;
@@ -815,31 +853,77 @@ class PlayerProvider with ChangeNotifier {
   }
 
   void playNext({bool fromComplete = false}) {
+    // 1. Always step forward through real navigation history first (fixes Back -> Next in shuffle!).
+    if (_forwardHistory.isNotEmpty) {
+      final nextTrack = _forwardHistory.removeLast();
+      if (_currentTrack != null && _currentTrack!.id != nextTrack.id) {
+        _playHistory.add(_currentTrack!);
+        if (_playHistory.length > _maxPlayHistory) _playHistory.removeAt(0);
+      }
+      _isHistoryNav = true;
+      unawaited(play(nextTrack, playlist: _currentPlaylist));
+      return;
+    }
+
     if (_currentPlaylist.isEmpty) {
-      _audioHandler.stop();
+      if (autoplayEnabled && _currentTrack != null) {
+        unawaited(_playAutoplayNext());
+      } else {
+        _audioHandler.stop();
+      }
       return;
     }
 
     if (_isShuffle && _currentPlaylist.length > 1) {
+      final recentIds = _playHistory.reversed
+          .take((_currentPlaylist.length / 2).floor().clamp(1, 12))
+          .map((t) => t.id)
+          .toSet();
+      final unplayedIndices = <int>[];
+      for (var i = 0; i < _currentPlaylist.length; i++) {
+        if (i != _currentIndex && !recentIds.contains(_currentPlaylist[i].id)) {
+          unplayedIndices.add(i);
+        }
+      }
       int nextIndex;
-      do {
-        nextIndex = _rng.nextInt(_currentPlaylist.length);
-      } while (nextIndex == _currentIndex);
+      if (unplayedIndices.isNotEmpty) {
+        nextIndex = unplayedIndices[_rng.nextInt(unplayedIndices.length)];
+      } else {
+        do {
+          nextIndex = _rng.nextInt(_currentPlaylist.length);
+        } while (nextIndex == _currentIndex);
+      }
+      final nextTrack = _currentPlaylist[nextIndex];
+      if (_currentTrack != null && _currentTrack!.id != nextTrack.id) {
+        _playHistory.add(_currentTrack!);
+        if (_playHistory.length > _maxPlayHistory) _playHistory.removeAt(0);
+      }
       _currentIndex = nextIndex;
-      play(_currentPlaylist[_currentIndex], playlist: _currentPlaylist);
+      _isHistoryNav = true;
+      unawaited(play(nextTrack, playlist: _currentPlaylist));
       return;
     }
 
     if (_currentIndex < _currentPlaylist.length - 1) {
       _currentIndex++;
-      play(_currentPlaylist[_currentIndex], playlist: _currentPlaylist);
-    } else if (_loopMode == LoopMode.all || !fromComplete) {
-      if (_loopMode == LoopMode.all) {
-        _currentIndex = 0;
-        play(_currentPlaylist[0], playlist: _currentPlaylist);
-      } else {
-        _audioHandler.stop();
+      final nextTrack = _currentPlaylist[_currentIndex];
+      if (_currentTrack != null && _currentTrack!.id != nextTrack.id) {
+        _playHistory.add(_currentTrack!);
+        if (_playHistory.length > _maxPlayHistory) _playHistory.removeAt(0);
       }
+      _isHistoryNav = true;
+      unawaited(play(nextTrack, playlist: _currentPlaylist));
+    } else if (_loopMode == LoopMode.all) {
+      _currentIndex = 0;
+      final nextTrack = _currentPlaylist[0];
+      if (_currentTrack != null && _currentTrack!.id != nextTrack.id) {
+        _playHistory.add(_currentTrack!);
+        if (_playHistory.length > _maxPlayHistory) _playHistory.removeAt(0);
+      }
+      _isHistoryNav = true;
+      unawaited(play(nextTrack, playlist: _currentPlaylist));
+    } else if (autoplayEnabled && _currentTrack != null) {
+      unawaited(_playAutoplayNext());
     } else {
       _audioHandler.stop();
     }
@@ -854,11 +938,183 @@ class PlayerProvider with ChangeNotifier {
       return;
     }
 
+    // 1. Return to the actual previously played track (works identically in shuffle & normal mode).
+    if (_playHistory.isNotEmpty) {
+      final prevTrack = _playHistory.removeLast();
+      if (_currentTrack != null && _currentTrack!.id != prevTrack.id) {
+        _forwardHistory.add(_currentTrack!);
+      }
+      _isHistoryNav = true;
+      await play(prevTrack, playlist: _currentPlaylist);
+      return;
+    }
+
+    // 2. Fallback to list order when there is no navigation history yet.
     if (_currentPlaylist.isNotEmpty && _currentIndex > 0) {
+      if (_currentTrack != null) {
+        _forwardHistory.add(_currentTrack!);
+      }
       _currentIndex--;
+      _isHistoryNav = true;
       await play(_currentPlaylist[_currentIndex], playlist: _currentPlaylist);
     } else {
       await _audioHandler.seek(Duration.zero);
+    }
+  }
+
+  /// Resolves the next track's stream URL and gently warms its CDN connection
+  /// so skipping to the next track feels instant.
+  Future<void> _preloadNextTrack() async {
+    Track? next;
+    if (_forwardHistory.isNotEmpty) {
+      next = _forwardHistory.last;
+    } else if (_currentPlaylist.isNotEmpty &&
+        _currentIndex >= 0 &&
+        _currentIndex < _currentPlaylist.length - 1 &&
+        !_isShuffle) {
+      next = _currentPlaylist[_currentIndex + 1];
+    }
+    if (next == null ||
+        next.id == _preloadedTrackId ||
+        next.id.startsWith('local_upload:') ||
+        next.isExpandableItem) {
+      return;
+    }
+    _preloadedTrackId = next.id;
+    try {
+      String rawUrl = next.streamUrl ?? _preloadedStreamUrls[next.id] ?? '';
+      if (rawUrl.isEmpty) {
+        rawUrl = await _apiService.getStreamUrl(next.id);
+        if (rawUrl.isNotEmpty) {
+          _preloadedStreamUrls[next.id] = rawUrl;
+          if (_preloadedStreamUrls.length > 24) {
+            _preloadedStreamUrls.remove(_preloadedStreamUrls.keys.first);
+          }
+        }
+      }
+      final url = ApiService.resolveStreamUrl(rawUrl);
+      if (!kIsWeb && url.startsWith('http')) {
+        await Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 6),
+            receiveTimeout: const Duration(seconds: 8),
+          ),
+        ).get<List<int>>(
+          url,
+          options: Options(
+            headers: const {'Range': 'bytes=0-65535'},
+            responseType: ResponseType.bytes,
+            validateStatus: (s) => s != null && s < 400,
+          ),
+        );
+      }
+    } catch (_) {
+      // Preload is purely best-effort.
+    }
+  }
+
+  /// Infinite queue / Autoplay strictly prioritizing unplayed tracks by the SAME artist.
+  Future<void> _playAutoplayNext() async {
+    if (_autoplayLoading) return;
+    final seed = _currentTrack;
+    if (seed == null) return;
+    final artist = seed.artist.trim();
+    if (artist.isEmpty || artist.toLowerCase() == 'unknown') {
+      _audioHandler.stop();
+      return;
+    }
+
+    _autoplayLoading = true;
+    notifyListeners();
+    try {
+      final results = await _apiService.search(
+        artist,
+        musicOnly: true,
+        limit: 20,
+      );
+      final targetArtist = artist.toLowerCase();
+      final seenIds = <String>{
+        ..._currentPlaylist.map((t) => t.id),
+        ..._playHistory.reversed.take(30).map((t) => t.id),
+        seed.id,
+      };
+      final seenTitles = <String>{
+        seed.title.trim().toLowerCase(),
+        ..._currentPlaylist.map((t) => t.title.trim().toLowerCase()),
+      };
+
+      bool artistMatches(Track t) {
+        final itemArtist = t.artist.trim().toLowerCase();
+        return itemArtist.isNotEmpty &&
+            (itemArtist.contains(targetArtist) ||
+                targetArtist.contains(itemArtist));
+      }
+
+      final sameArtist = <Track>[];
+      final expandableAlbums = <Track>[];
+      for (final item in results) {
+        if (!artistMatches(item)) continue;
+        if (item.isExpandableItem) {
+          if (item.identifier != null) expandableAlbums.add(item);
+          continue;
+        }
+        final titleKey = item.title.trim().toLowerCase();
+        if (seenIds.contains(item.id) || seenTitles.contains(titleKey)) {
+          continue;
+        }
+        seenIds.add(item.id);
+        seenTitles.add(titleKey);
+        sameArtist.add(item);
+        if (sameArtist.length >= 6) break;
+      }
+
+      // On Internet Archive, search results are often album items — expand up to
+      // 2 matching same-artist albums to pull real playable tracks.
+      if (sameArtist.length < 3) {
+        for (final album in expandableAlbums.take(2)) {
+          if (album.identifier == null) continue;
+          try {
+            final albumTracks =
+                await _apiService.getItemTracks(album.identifier!);
+            for (final tr in albumTracks) {
+              if (!artistMatches(tr) && tr.artist.trim().isNotEmpty) {
+                continue;
+              }
+              final titleKey = tr.title.trim().toLowerCase();
+              if (seenIds.contains(tr.id) || seenTitles.contains(titleKey)) {
+                continue;
+              }
+              seenIds.add(tr.id);
+              seenTitles.add(titleKey);
+              sameArtist.add(tr);
+              if (sameArtist.length >= 6) break;
+            }
+          } catch (_) {
+            // Skip unreadable album.
+          }
+          if (sameArtist.length >= 6) break;
+        }
+      }
+
+      if (sameArtist.isEmpty) {
+        _audioHandler.stop();
+        return;
+      }
+
+      _currentPlaylist = [..._currentPlaylist, ...sameArtist];
+      final nextTrack = sameArtist.first;
+      if (_currentTrack != null && _currentTrack!.id != nextTrack.id) {
+        _playHistory.add(_currentTrack!);
+        if (_playHistory.length > _maxPlayHistory) _playHistory.removeAt(0);
+      }
+      _isHistoryNav = true;
+      await play(nextTrack, playlist: _currentPlaylist);
+    } catch (e) {
+      debugPrint('Autoplay failed: $e');
+      _audioHandler.stop();
+    } finally {
+      _autoplayLoading = false;
+      notifyListeners();
     }
   }
 

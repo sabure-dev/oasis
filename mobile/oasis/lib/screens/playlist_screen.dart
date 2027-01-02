@@ -8,6 +8,7 @@ import 'package:oasis/providers/player_provider.dart';
 import 'package:oasis/screens/player_screen.dart';
 import 'package:oasis/services/api_service.dart';
 import 'package:oasis/services/audio_picker.dart';
+import 'package:oasis/services/media_io.dart';
 import 'package:oasis/services/playlist_io.dart';
 import 'package:oasis/theme/oasis_tokens.dart';
 import 'package:oasis/widgets/playlist_card.dart';
@@ -355,6 +356,16 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                               onPressed: () => _uploadIntoPlaylist(player),
                             ),
                           if (!isFav && !isSmart) ...[
+                            IconButton(
+                              tooltip: 'Change cover',
+                              icon: Icon(
+                                Icons.image_outlined,
+                                color: p.textPrimary,
+                                size: 20,
+                              ),
+                              onPressed: () =>
+                                  _showCoverDialog(context, player),
+                            ),
                             IconButton(
                               tooltip: 'Rename playlist',
                               icon: Icon(
@@ -984,6 +995,85 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showCoverDialog(BuildContext context, PlayerProvider player) {
+    final p = context.oasis;
+    final current = widget.playlist.coverImage;
+    final ctrl = TextEditingController(
+      text: current.startsWith('data:') ? '' : current,
+    );
+    showDialog(
+      context: context,
+      builder: (ctx) => buildOasisDialog(
+        ctx,
+        title: const Text('Playlist cover'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (supportsLocalImagePicker) ...[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: p.accent,
+                  foregroundColor: p.onAccent,
+                ),
+                onPressed: () async {
+                  final dataUri = await pickCoverImageAsDataUri();
+                  if (dataUri == null || !ctx.mounted) return;
+                  await player.setPlaylistCover(widget.playlist, dataUri);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                icon: const Icon(Icons.photo_library_outlined, size: 18),
+                label: const Text('Choose image'),
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              controller: ctrl,
+              decoration: const InputDecoration(
+                labelText: 'Or paste image URL',
+                hintText: 'https://...',
+              ),
+            ),
+            if (current.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              TextButton.icon(
+                onPressed: () async {
+                  await player.setPlaylistCover(widget.playlist, '');
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                icon: Icon(
+                  Icons.refresh_rounded,
+                  size: 17,
+                  color: p.textSecondary,
+                ),
+                label: Text(
+                  'Reset to auto collage',
+                  style: TextStyle(color: p.textSecondary),
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final url = ctrl.text.trim();
+              if (url.isNotEmpty) {
+                await player.setPlaylistCover(widget.playlist, url);
+              }
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Save'),
+          ),
+        ],
       ),
     );
   }
