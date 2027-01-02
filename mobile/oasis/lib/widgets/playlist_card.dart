@@ -29,7 +29,7 @@ class PlaylistCollageArtwork extends StatelessWidget {
     final p = context.oasis;
     final resolved = <String>[];
     final seen = <String>{};
-    final int reqWidth = size <= 160 ? 160 : 360;
+    final int? reqWidth = size <= 72 ? 160 : (size <= 179 ? 360 : null);
     if (playlist.coverImage.isNotEmpty) {
       final u = ApiService.resolveCoverUrl(
         playlist.coverImage,
@@ -37,9 +37,10 @@ class PlaylistCollageArtwork extends StatelessWidget {
       );
       if (u.isNotEmpty && seen.add(u)) resolved.add(u);
     }
+    final int tileWidth = size <= 110 ? 160 : 360;
     for (final raw in coverUrls) {
       if (raw.isEmpty) continue;
-      final u = ApiService.resolveCoverUrl(raw, width: 160);
+      final u = ApiService.resolveCoverUrl(raw, width: tileWidth);
       if (u.isNotEmpty && seen.add(u)) {
         resolved.add(u);
         if (resolved.length >= 4) break;
@@ -135,6 +136,7 @@ class PlaylistCollageArtwork extends StatelessWidget {
     return Image.network(
       url,
       fit: BoxFit.cover,
+      filterQuality: FilterQuality.medium,
       errorBuilder: (_, __, ___) => Container(
         color: fallback.withValues(alpha: 0.22),
         child: Center(

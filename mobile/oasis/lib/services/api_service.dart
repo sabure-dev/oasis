@@ -87,6 +87,7 @@ class ApiService {
   /// so Flutter Web (CanvasKit) can render images and extract palettes cleanly.
   /// Resolves an album cover URL through our CORS/resize proxy.
   /// Pass [width] (160 / 360 / 800) for thumbnails; omit for full resolution.
+  /// Includes `v=2` to bypass stale 24h browser caches of old `__ia_thumb.jpg` images.
   static String resolveCoverUrl(String url, {int? width}) {
     if (url.isEmpty) return '';
     const prefix = 'https://archive.org/services/img/';
@@ -97,9 +98,11 @@ class ApiService {
         out = '${_resolveBaseUrl()}/music/cover/$id';
       }
     }
-    if (width != null && out.contains('/music/cover/')) {
+    if (out.contains('/music/cover/')) {
+      final params = <String>['v=2'];
+      if (width != null) params.add('w=$width');
       final sep = out.contains('?') ? '&' : '?';
-      out = '$out${sep}w=$width';
+      out = '$out$sep${params.join('&')}';
     }
     return out;
   }

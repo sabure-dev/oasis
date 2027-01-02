@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:oasis/models/gradient_theme.dart';
@@ -456,14 +457,16 @@ class OasisArtwork extends StatelessWidget {
     final p = context.oasis;
     final baseColor = fallbackColor ?? p.accent;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final physicalPx = size * dpr.clamp(1.0, 2.0);
-    // Request small thumbnails for tiny rows, medium for cards, full-res for large hero art.
-    final int? requestWidth =
-        physicalPx <= 160 ? 160 : (physicalPx <= 360 ? 360 : null);
-    final int decodeWidth = (size * dpr).round().clamp(64, 1200);
-    final FilterQuality quality = size <= 72
-        ? FilterQuality.low
-        : (size >= 240 ? FilterQuality.high : FilterQuality.medium);
+    // Request small thumbnails only for tiny rows, medium for mid cards, and
+    // full original resolution for search cards, featured shelves, and hero art.
+    final int? requestWidth = size <= 72 ? 160 : (size <= 139 ? 360 : null);
+    // Skip cacheWidth on Web so CanvasKit uses crisp native browser mipmapping
+    // instead of soft software downscaling on 1x/1.5x monitors and flexible grids.
+    final int? decodeWidth = kIsWeb
+        ? null
+        : (size * dpr.clamp(1.0, 3.0) * 1.25).round().clamp(96, 1400);
+    final FilterQuality quality =
+        size >= 120 ? FilterQuality.high : FilterQuality.medium;
     final resolved = ApiService.resolveCoverUrl(url, width: requestWidth);
 
     return ClipRRect(
