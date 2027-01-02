@@ -19,10 +19,18 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_database_url(cls, v: str) -> str:
         if isinstance(v, str):
-            if v.startswith("postgres://"):
-                return "postgresql+asyncpg://" + v[len("postgres://"):]
-            if v.startswith("postgresql://"):
-                return "postgresql+asyncpg://" + v[len("postgresql://"):]
+            url = v
+            if url.startswith("postgres://"):
+                url = "postgresql+asyncpg://" + url[len("postgres://"):]
+            elif url.startswith("postgresql://"):
+                url = "postgresql+asyncpg://" + url[len("postgresql://"):]
+            # asyncpg uses `ssl=require` instead of libpq's `sslmode=require`.
+            if "postgresql+asyncpg://" in url:
+                url = url.replace("sslmode=", "ssl=")
+                if ("supabase.co" in url or "supabase.com" in url) and "ssl=" not in url:
+                    sep = "&" if "?" in url else "?"
+                    url = f"{url}{sep}ssl=require"
+            return url
         return v
 
     REDIS_URL: str = "redis://localhost:6379"
